@@ -452,7 +452,8 @@ public:
   // Convert to underlying arguments. In this case, a simple copy for the aliased type.
   static
   Params
-  to_underlying_arguments(Arguments const& args, ElementA* presum_m_a, ElementB* presum_m_b, ElementD* postsum_m, void* workspace) {
+  to_underlying_arguments(Arguments const& args, ElementA* presum_m_a, ElementB* presum_m_b, ElementD* postsum_m, void* workspace,
+                         void* presum_a_scale_workspace = nullptr, void* presum_b_scale_workspace = nullptr) {
     CUTLASS_TRACE_HOST("to_underlying_arguments():");
 
     (void) workspace;
@@ -507,10 +508,20 @@ public:
     void* mainloop_workspace = nullptr;
     constexpr uint32_t NumEpilogueSubTiles = CollectiveEpilogue::get_store_pipe_increment(TileShape{});
 
+    auto mainloop_params = [&]() {
+      if constexpr (requires { args.mainloop.ptr_SFA; args.mainloop.ptr_SFB; }) {
+        using ElementBlockScale = typename CollectiveMainloop::ElementBlockScale;
+        return CollectiveMainloop::to_underlying_arguments(args.problem_shape, presum_m_a, presum_m_b, args.mainloop, mainloop_workspace,
+          static_cast<ElementBlockScale*>(presum_a_scale_workspace), static_cast<ElementBlockScale*>(presum_b_scale_workspace));
+      } else {
+        return CollectiveMainloop::to_underlying_arguments(args.problem_shape, presum_m_a, presum_m_b, args.mainloop, mainloop_workspace);
+      }
+    }();
+
     return {
       args.mode,
       problem_shape,
-      CollectiveMainloop::to_underlying_arguments(args.problem_shape, presum_m_a, presum_m_b, args.mainloop, mainloop_workspace),
+      mainloop_params,
       CollectiveEpilogue::to_underlying_arguments(args.problem_shape, args.epilogue, const_cast<ElementA*>(args.mainloop.ptr_A), postsum_m, epilogue_workspace),
       hw_info,
       TileScheduler::to_underlying_arguments(

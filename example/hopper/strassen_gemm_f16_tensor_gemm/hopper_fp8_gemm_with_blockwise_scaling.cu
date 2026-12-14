@@ -143,16 +143,16 @@ using OperatorClass       = cutlass::arch::OpClassTensorOp;                 // O
 using ProblemShape = Shape<int,int,int>; // M,N,K
 
 #if defined(PINGPONG)
-using TileShape           = Shape<_128,_128,_64>;                           // Threadblock-level tile size
+using TileShape           = Shape<_128,_128,_128>;                           // Threadblock-level tile size
 using TileShapeM0         = TileShape;
 using TileShapeM2To6      = TileShape;
 using ClusterShape        = Shape<_2,_1,_1>;                                // Shape of the threadblocks in a cluster
 const uint StageCountTypeM0   = 6;                                          // Stage count maximized based on the tile size
-const uint StageCountTypeM2M6 = 6;
-const uint StageCountTypeM4M5 = 6;
-using PresumTileShapeA    = Shape<_2, _128>;
-using PresumTileShapeB    = Shape<_2, _128>;
-using KernelScheduleM0 = cutlass::gemm::KernelTmaWarpSpecializedPingpong;       // Kernel to launch based on the default setting in the Collective Builder
+const uint StageCountTypeM2M6 = 5;
+const uint StageCountTypeM4M5 = 5;
+using PresumTileShapeA    = Shape<_4, _128>;
+using PresumTileShapeB    = Shape<_4, _128>;
+using KernelScheduleM0 = cutlass::gemm::KernelTmaWarpSpecializedPingpongFP8BlockScaledAccum;       // Kernel to launch based on the default setting in the Collective Builder
 using EpilogueScheduleM0 = cutlass::epilogue::TmaWarpSpecialized;
 using KernelScheduleM2To6 = KernelScheduleM0;
 using EpilogueScheduleM2To6 = EpilogueScheduleM0;

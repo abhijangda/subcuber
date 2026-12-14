@@ -111,21 +111,27 @@ using ElementBlockScale   = float;                                          // E
 using ElementCompute      = float;                                          // Element type for epilogue computation
 using ArchTag             = cutlass::arch::Sm90;                            // Tag indicating the minimum SM that supports the intended feature
 using OperatorClass       = cutlass::arch::OpClassTensorOp;                 // Operator class tag
+
+#if defined(PINGPONG)
+using TileShape           = Shape<_128,_128,_128>;                           // Threadblock-level tile size
+using ClusterShape        = Shape<_2,_1,_1>;                                // Shape of the threadblocks in a cluster
+
+// Pingpong always generates stack spills.
+using KernelSchedule      = cutlass::gemm::KernelTmaWarpSpecializedPingpongFP8BlockScaledAccum; 
+using EpilogueSchedule    = cutlass::epilogue::TmaWarpSpecialized;
+
+#elif defined(COOPERATIVE)
 using TileShape           = Shape<_256,_128,_128>;                           // Threadblock-level tile size
 using ClusterShape        = Shape<_2,_1,_1>;                                // Shape of the threadblocks in a cluster
+
+using KernelSchedule      = cutlass::gemm::KernelTmaWarpSpecializedCooperativeFP8BlockScaledAccum; 
+using EpilogueSchedule    = cutlass::epilogue::TmaWarpSpecializedCooperative;
+#endif
 
 using ScaleConfig =     cutlass::detail::Sm90BlockwiseScaleConfig<1, 128, 128>;
 
 using LayoutSFA             = decltype(ScaleConfig::deduce_layoutSFA());                     // Layout type for SFA matrix operand
 using LayoutSFB             = decltype(ScaleConfig::deduce_layoutSFB());                     // Layout type for SFB matrix operand
-
-
-using KernelSchedule      = cutlass::gemm::KernelTmaWarpSpecializedCooperativeFP8BlockScaledAccum; 
-using EpilogueSchedule    = cutlass::epilogue::TmaWarpSpecializedCooperative;
-
-// Pingpong always generates stack spills.
-// using KernelSchedule      = cutlass::gemm::KernelTmaWarpSpecializedPingpongFP8BlockScaledAccum; 
-// using EpilogueSchedule    = cutlass::epilogue::TmaWarpSpecialized;
 
 using EpilogueTileType    = cutlass::epilogue::collective::EpilogueTileAuto;
 
