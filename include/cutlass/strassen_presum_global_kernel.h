@@ -108,8 +108,19 @@ void KernelPresumGlobalCompute(typename GemmKernel0::Params params, int problem_
 
   constexpr bool is_B_row_or_col_major = params.get_layout_B();
   using PresumGlobalIteratorA = threadblock::PresumDetail::GlobalIterator<ElementA, kThreadCount, PresumShapeA, PresumVecType, false, true, false>;
-  using PresumIteratorShapeB = cute::conditional_t<is_B_row_or_col_major, PresumShapeB,
-                                                  cutlass::gemm::GemmShape<PresumShapeB::kN, PresumShapeB::kM, 1>>;
+  constexpr bool HasBScale = requires { params.mainloop.ptr_SFB; params.mainloop.layout_SFB; };
+  using BlockShapeB = decltype([] {
+    if constexpr (HasBScale) {
+      return GemmShape<GemmKernel0::Mma::ScaleGranularityK, GemmKernel0::Mma::ScaleGranularityN, 1>{};
+    } else {
+      return PresumShapeB{};
+    }
+  }());
+  static_assert(PresumShapeB::kM % BlockShapeB::kM == 0 && PresumShapeB::kN % BlockShapeB::kN == 0);
+  constexpr int BlocksAlongK = PresumShapeB::kM / BlockShapeB::kM;
+  constexpr int BlocksAlongN = PresumShapeB::kN / BlockShapeB::kN;
+  using PresumIteratorShapeB = cute::conditional_t<is_B_row_or_col_major, BlockShapeB,
+                                                  GemmShape<BlockShapeB::kN, BlockShapeB::kM, 1>>;
   // Column-major B traverses K first, including the presum tile multiplier.
   using PresumGlobalIteratorB = threadblock::PresumDetail::GlobalIterator<ElementB, kThreadCount, PresumIteratorShapeB, PresumVecType, is_B_row_or_col_major, is_B_row_or_col_major, false>;
 
@@ -151,13 +162,6 @@ void KernelPresumGlobalCompute(typename GemmKernel0::Params params, int problem_
   auto b2_coord = IsStrassenLayout ? packed_b2_coord : MatrixCoord(halfK, 0);
   auto b3_coord = IsStrassenLayout ? packed_b3_coord : MatrixCoord(halfK, halfN);
 
-  PresumGlobalIteratorB iter_PresumB(
-    params.get_ptr_B(problem_idx), params.get_stride_B(problem_idx) / (IsStrassenLayout ? 2 : 1),
-    {K, N},
-    {threadblock_tile_offset.m() * PresumShapeB::kM * presum_multiplier_b, threadblock_tile_offset.n() * PresumShapeB::kN},
-    block_idx, {0, 0}, thread_idx, b1_coord, b2_coord, b3_coord
-  );
-
   PresumGlobalIteratorA iter_PresumA_M(
     params.get_ptr_presum_A(problem_idx), params.get_stride_MA(problem_idx),
     {halfM, halfK},
@@ -168,13 +172,6 @@ void KernelPresumGlobalCompute(typename GemmKernel0::Params params, int problem_
   auto bm1_coord = is_B_row_or_col_major ? MatrixCoord{1*halfK, 0} : MatrixCoord{0, 1*halfN};
   auto bm2_coord = is_B_row_or_col_major ? MatrixCoord{2*halfK, 0} : MatrixCoord{0, 2*halfN};
   auto bm3_coord = is_B_row_or_col_major ? MatrixCoord{3*halfK, 0} : MatrixCoord{0, 3*halfN};
-
-  PresumGlobalIteratorB iter_PresumB_M(
-    params.get_ptr_presum_B(problem_idx), params.get_stride_MB(problem_idx),
-    {halfK, halfN},
-    {threadblock_tile_offset.m() * PresumShapeB::kM * presum_multiplier_b, threadblock_tile_offset.n() * PresumShapeB::kN},
-    block_idx, {0, 0}, thread_idx, bm1_coord, bm2_coord, bm3_coord
-  );
 
   auto presumAComputeLoads = AllPresums::APresumComputeLoads(PresumGlobalKernel);
   auto presumBComputeLoads = AllPresums::BPresumComputeLoads(PresumGlobalKernel);
@@ -363,19 +360,27 @@ void KernelPresumGlobalCompute(typename GemmKernel0::Params params, int problem_
     // iter_PresumA_M.inc();
   }
 
-  const uint IterationsB = (PresumShapeB::kM*PresumShapeB::kN*sizeof(ElementB))/(sizeof(PresumVecType)*kThreadCount);
-  constexpr bool HasBScale = requires { params.mainloop.ptr_SFB; params.mainloop.layout_SFB; };
-  for (int presum_tile = 0; presum_tile < presum_multiplier_b; ++presum_tile) {
+  constexpr int IterationsB = (BlockShapeB::kM * BlockShapeB::kN) / (PresumVecType::kElements * kThreadCount);
+  for (int block = 0; block < presum_multiplier_b * BlocksAlongK * BlocksAlongN; ++block) {
+    MatrixCoord block_offset(
+      threadblock_tile_offset.m() * PresumShapeB::kM * presum_multiplier_b + (block / BlocksAlongN) * BlockShapeB::kM,
+      threadblock_tile_offset.n() * PresumShapeB::kN + (block % BlocksAlongN) * BlockShapeB::kN);
+    PresumGlobalIteratorB iter_PresumB(
+      params.get_ptr_B(problem_idx), params.get_stride_B(problem_idx) / (IsStrassenLayout ? 2 : 1),
+      {K, N}, block_offset, block_idx, {0, 0}, thread_idx, b1_coord, b2_coord, b3_coord);
+    PresumGlobalIteratorB iter_PresumB_M(
+      params.get_ptr_presum_B(problem_idx), params.get_stride_MB(problem_idx),
+      {halfK, halfN}, block_offset, block_idx, {0, 0}, thread_idx, bm1_coord, bm2_coord, bm3_coord);
     Array<ElementBlockScale,4> presum_b_max_abs;
     presum_b_max_abs.clear();
     Array<ElementBlockScale,4> presum_b_scale;
     for (int presum_idx = 0; presum_idx < 4; ++presum_idx) presum_b_scale[presum_idx] = 1.0f;
     for (int presum_pass = 0; presum_pass < (HasBScale ? 2 : 1); ++presum_pass) {
-      for (int presum_iter = presum_tile * IterationsB; presum_iter < (presum_tile + 1) * IterationsB; presum_iter++) {
-        iter_PresumB.reset(presum_tile);
-        iter_PresumB_M.reset(presum_tile);
-        iter_PresumB.set_iteration(presum_iter - presum_tile * IterationsB);
-        iter_PresumB_M.set_iteration(presum_iter - presum_tile * IterationsB);
+      for (int presum_iter = 0; presum_iter < IterationsB; ++presum_iter) {
+        iter_PresumB.reset();
+        iter_PresumB_M.reset();
+        iter_PresumB.set_iteration(presum_iter);
+        iter_PresumB_M.set_iteration(presum_iter);
 
         if (!(iter_PresumB_M.validTB() && iter_PresumB_M.valid())) continue;
 
@@ -519,8 +524,7 @@ void KernelPresumGlobalCompute(typename GemmKernel0::Params params, int problem_
         // iter_PresumB_M.inc();
       }
       if constexpr (HasBScale) {
-        static_assert(PresumShapeB::kM == GemmKernel0::Mma::ScaleGranularityK);
-        static_assert(PresumShapeB::kN == GemmKernel0::Mma::ScaleGranularityN);
+        static_assert(BlockShapeB::kM * BlockShapeB::kN % (PresumVecType::kElements * kThreadCount) == 0);
         static_assert(kThreadCount % 32 == 0);
         if (presum_pass == 0) {
           __shared__ ElementBlockScale warp_max_abs[4][kThreadCount/32];

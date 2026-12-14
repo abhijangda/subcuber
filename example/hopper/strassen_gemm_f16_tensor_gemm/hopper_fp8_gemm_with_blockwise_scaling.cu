@@ -113,15 +113,15 @@ using TensorOpElem = cutlass::bfloat16_t;
 // A matrix configuration
 using         ElementA    = cutlass::float_e4m3_t;                                // Element type for A matrix operand
 using         LayoutA     = cutlass::layout::RowMajor;                      // Layout type for A matrix operand
-// using         SubMatLayoutA = cutlass::layout::StrassenLayout;
-using         SubMatLayoutA = cutlass::layout::OriginalLayout;
+using         SubMatLayoutA = cutlass::layout::StrassenLayout;
+// using         SubMatLayoutA = cutlass::layout::OriginalLayout;
 constexpr int AlignmentA  = 128 / cutlass::sizeof_bits<ElementA>::value;    // Memory access granularity/alignment of A matrix in units of elements (up to 16 bytes)
 
 // B matrix configuration
 using         ElementB    = cutlass::float_e4m3_t;                                // Element type for B matrix operand
 using         LayoutB     = cutlass::layout::ColumnMajor;                   // Layout type for B matrix operand
-// using         SubMatLayoutB = cutlass::layout::StrassenLayout;
-using         SubMatLayoutB = cutlass::layout::OriginalLayout;
+using         SubMatLayoutB = cutlass::layout::StrassenLayout;
+// using         SubMatLayoutB = cutlass::layout::OriginalLayout;
 constexpr int AlignmentB  = 128 / cutlass::sizeof_bits<ElementB>::value;    // Memory access granularity/alignment of B matrix in units of elements (up to 16 bytes)
 
 // C/D matrix configuration
@@ -157,12 +157,12 @@ using EpilogueScheduleM0 = cutlass::epilogue::TmaWarpSpecialized;
 using KernelScheduleM2To6 = KernelScheduleM0;
 using EpilogueScheduleM2To6 = EpilogueScheduleM0;
 #elif defined(COOPERATIVE)
-using TileShapeM0           = Shape<_128,_128,_128>;                           // Threadblock-level tile size
-using TileShapeM2To6        = Shape<_128,_128,_128>;
+using TileShapeM0           = Shape<_256,_128,_128>;                           // Threadblock-level tile size
+using TileShapeM2To6        = Shape<_256,_128,_128>;
 using ClusterShape        = Shape<_2,_1,_1>;                                // Shape of the threadblocks in a cluster
-const uint StageCountTypeM0   = cute::is_void_v<ElementC> ? 6 : 5;          // Stage count maximized based on the tile size
-const uint StageCountTypeM2M6 = cute::is_void_v<ElementC> ? 5 : 5;
-const uint StageCountTypeM4M5 = cute::is_void_v<ElementC> ? 5 : 5;
+const uint StageCountTypeM0   = cute::is_void_v<ElementC> ? 4 : 4;          // Stage count maximized based on the tile size
+const uint StageCountTypeM2M6 = cute::is_void_v<ElementC> ? 3 : 4;
+const uint StageCountTypeM4M5 = cute::is_void_v<ElementC> ? 3 : 4;
 using PresumTileShapeA    = Shape<_4, _128>;
 using PresumTileShapeB    = Shape<_4, _128>;
 using KernelScheduleM2To6 = cutlass::gemm::KernelTmaWarpSpecializedCooperativeFP8BlockScaledAccum;       // Kernel to launch based on the default setting in the Collective Builder
