@@ -101,7 +101,7 @@ constexpr int AlignmentB  = 128 / cutlass::sizeof_bits<ElementB>::value;    // M
 using         ElementD    = cutlass::bfloat16_t;
 using         LayoutD     = cutlass::layout::RowMajor;
 constexpr int AlignmentD  = 128 / cutlass::sizeof_bits<ElementD>::value;
-using         ElementC    = cutlass::bfloat16_t;
+using         ElementC    = void; //cutlass::bfloat16_t;
 using         LayoutC     = LayoutD;
 constexpr int AlignmentC  = AlignmentD;
 
@@ -112,7 +112,7 @@ using ElementCompute      = float;                                          // E
 using ArchTag             = cutlass::arch::Sm90;                            // Tag indicating the minimum SM that supports the intended feature
 using OperatorClass       = cutlass::arch::OpClassTensorOp;                 // Operator class tag
 using TileShape           = Shape<_256,_128,_128>;                           // Threadblock-level tile size
-using ClusterShape        = Shape<_1,_2,_1>;                                // Shape of the threadblocks in a cluster
+using ClusterShape        = Shape<_2,_1,_1>;                                // Shape of the threadblocks in a cluster
 
 using ScaleConfig =     cutlass::detail::Sm90BlockwiseScaleConfig<1, 128, 128>;
 
