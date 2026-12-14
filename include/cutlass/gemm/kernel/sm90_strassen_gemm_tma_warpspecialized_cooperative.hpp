@@ -160,9 +160,13 @@ public:
                                  (StrassenMiGroup::hasM1() && StrassenMiGroup::AllPresums::computeAnyBPresum());
   using MainloopTensorStorage = typename CollectiveMainloop::TensorStorage;
   using EpilogueTensorStorage = typename CollectiveEpilogue::TensorStorage;
+
   static constexpr size_t MainloopStageBytes = sizeof(typename CollectiveMainloop::StageStorage);
-  static constexpr bool ReuseMainloopEpilogueStorage = DoesPresum && UseM0M1MainloopStorageReuse &&
-                                                      sizeof(EpilogueTensorStorage) <= MainloopStageBytes;
+  static constexpr size_t EpilogueStorageBytes = sizeof(EpilogueTensorStorage);
+  static constexpr size_t MainloopStorageBytes = sizeof(MainloopTensorStorage);
+  static constexpr size_t MaxSm90SharedMemory = 228*1024;
+  static constexpr bool ReuseMainloopEpilogueStorage = MainloopStorageBytes + EpilogueStorageBytes >= MaxSm90SharedMemory &&
+                                                       EpilogueStorageBytes <= MainloopStageBytes;
 
   struct TensorStorage1 : cute::aligned_struct<128, _1> {
     MainloopTensorStorage mainloop;
@@ -181,10 +185,14 @@ public:
 
     CUTLASS_DEVICE
     EpilogueTensorStorage& epilogue_storage(int stage) {
-      static_assert(sizeof(EpilogueTensorStorage) <= MainloopStageBytes);
-      static_assert(MainloopStageBytes % alignof(EpilogueTensorStorage) == 0);
-      static_assert(offsetof(MainloopTensorStorage, stages) % alignof(EpilogueTensorStorage) == 0);
-      return *reinterpret_cast<EpilogueTensorStorage*>(&mainloop.stages[stage]);
+      constexpr size_t alignment = alignof(EpilogueTensorStorage);
+      constexpr size_t max_alignment_padding = MainloopStageBytes % alignment == 0 ? 0 :
+          alignment - alignof(typename CollectiveMainloop::StageStorage);
+      static_assert(sizeof(EpilogueTensorStorage) + max_alignment_padding <= MainloopStageBytes);
+      static_assert(offsetof(MainloopTensorStorage, stages) % alignment == 0);
+      auto stage_address = reinterpret_cast<uintptr_t>(&mainloop.stages[stage]);
+      auto aligned_address = (stage_address + alignment - 1) & ~(uintptr_t(alignment) - 1);
+      return *reinterpret_cast<EpilogueTensorStorage*>(aligned_address);
     }
   };
 

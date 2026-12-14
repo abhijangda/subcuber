@@ -289,7 +289,8 @@ struct CollectiveStrassenMma<
     append(shape(SmemLayoutAtomSFB{}), Int<DispatchPolicy::Stages>{}),
     append(stride(SmemLayoutAtomSFB{}), size(filter_zeros(SmemLayoutAtomSFB{})))
   ));
-
+  using SmemLayoutStageSFA = decltype(SmemLayoutSFA{}(_,_,cute::Int<0>{}));
+  using SmemLayoutStageSFB = decltype(SmemLayoutSFB{}(_,_,cute::Int<0>{}));
 
   static_assert(DispatchPolicy::Stages >= 2, "Specialization requires Stages set to value 1 or more.");
   static_assert(cute::is_base_of<cute::GMMA::DescriptorIterator, typename TiledMma::FrgTypeA>::value &&
@@ -310,12 +311,12 @@ struct CollectiveStrassenMma<
     struct alignas(128) StageStorage {
       cute::array_aligned<typename TiledMma::ValTypeA, cute::cosize_v<SmemLayoutStageA>> smem_A;
       cute::array_aligned<typename TiledMma::ValTypeB, cute::cosize_v<SmemLayoutStageB>> smem_B;
+      CUTE_ALIGNAS(128) cute::array<ElementBlockScale, cute::cosize_v<SmemLayoutStageSFA>> smem_SFA;
+      CUTE_ALIGNAS(128) cute::array<ElementBlockScale, cute::cosize_v<SmemLayoutStageSFB>> smem_SFB;
     };
 
     struct TensorStorage : cute::aligned_struct<128, _0> {
       cute::array<StageStorage, DispatchPolicy::Stages> stages;
-      CUTE_ALIGNAS(128) cute::array<ElementBlockScale, cute::cosize_v<SmemLayoutSFA>> smem_SFA;
-      CUTE_ALIGNAS(128) cute::array<ElementBlockScale, cute::cosize_v<SmemLayoutSFB>> smem_SFB;
     } tensors;
 
     using PipelineStorage = typename MainloopPipeline::SharedStorage;
@@ -384,6 +385,7 @@ struct CollectiveStrassenMma<
   using StageStorage = typename SharedStorage::StageStorage;
   static_assert(sizeof(StageStorage) % sizeof(typename TiledMma::ValTypeA) == 0);
   static_assert(sizeof(StageStorage) % sizeof(typename TiledMma::ValTypeB) == 0);
+  static_assert(sizeof(StageStorage) % sizeof(ElementBlockScale) == 0);
   using InterleavedSmemLayoutA = decltype(make_composed_layout(
       SmemLayoutA{}.layout_a(),
       SmemLayoutA{}.offset(),
@@ -398,6 +400,12 @@ struct CollectiveStrassenMma<
                  make_layout(shape<2>(SmemLayoutB{}),
                              replace<1>(stride<2>(SmemLayoutB{}.layout_b()),
                                         Int<sizeof(StageStorage) / sizeof(typename TiledMma::ValTypeB)>{})))));
+      using InterleavedSmemLayoutSFA = decltype(make_layout(
+        shape(SmemLayoutSFA{}),
+        replace<2>(stride(SmemLayoutSFA{}), Int<sizeof(StageStorage) / sizeof(ElementBlockScale)>{})));
+      using InterleavedSmemLayoutSFB = decltype(make_layout(
+        shape(SmemLayoutSFB{}),
+        replace<2>(stride(SmemLayoutSFB{}), Int<sizeof(StageStorage) / sizeof(ElementBlockScale)>{})));
   using PipelineStorage = typename SharedStorage::PipelineStorage;
 
   static constexpr bool ComputesPresum =
@@ -1344,8 +1352,8 @@ struct CollectiveStrassenMma<
     // Blockscaling: Tma loads for load_input and CpAsync for load_scale
     Tensor sA = make_tensor(make_smem_ptr(shared_tensors.stages[0].smem_A.data()), InterleavedSmemLayoutA{});        // (BLK_M,BLK_K,PIPE)
     Tensor sB = make_tensor(make_smem_ptr(shared_tensors.stages[0].smem_B.data()), InterleavedSmemLayoutB{});        // (BLK_N,BLK_K,PIPE)
-    Tensor sSFA = make_tensor(cute::make_smem_ptr(shared_tensors.smem_SFA.data()), filter_zeros(SmemLayoutSFA{})); // (ScaleMsPerTile,PIPE)
-    Tensor sSFB = make_tensor(cute::make_smem_ptr(shared_tensors.smem_SFB.data()), filter_zeros(SmemLayoutSFB{})); // (ScaleNsPerTile,PIPE)
+    Tensor sSFA = make_tensor(cute::make_smem_ptr(shared_tensors.stages[0].smem_SFA.data()), filter_zeros(InterleavedSmemLayoutSFA{})); // (ScaleMsPerTile,PIPE)
+    Tensor sSFB = make_tensor(cute::make_smem_ptr(shared_tensors.stages[0].smem_SFB.data()), filter_zeros(InterleavedSmemLayoutSFB{})); // (ScaleNsPerTile,PIPE)
 
     Tensor gA0 = get<0>(all_presumld_inputs);
     Tensor gA1 = get<1>(all_presumld_inputs);
@@ -1691,8 +1699,8 @@ struct CollectiveStrassenMma<
       uint32_t block_rank_in_cluster,
       TensorStorage& shared_tensors) {
     // Block scaling: load_scale has scaling tensors in global memory which are not tiled
-    Tensor sSFA = make_tensor(cute::make_smem_ptr(shared_tensors.smem_SFA.data()), SmemLayoutSFA{}); // (ScaleMsPerTile,k)
-    Tensor sSFB = make_tensor(cute::make_smem_ptr(shared_tensors.smem_SFB.data()), SmemLayoutSFB{}); // (ScaleNsPerTile,k)
+    Tensor sSFA = make_tensor(cute::make_smem_ptr(shared_tensors.stages[0].smem_SFA.data()), InterleavedSmemLayoutSFA{}); // (ScaleMsPerTile,k)
+    Tensor sSFB = make_tensor(cute::make_smem_ptr(shared_tensors.stages[0].smem_SFB.data()), InterleavedSmemLayoutSFB{}); // (ScaleNsPerTile,k)
 
     auto [m_coord, n_coord, k_coord, l_coord] = blk_coord;
 
@@ -2130,23 +2138,23 @@ struct CollectiveStrassenMma<
     Tensor sB = make_tensor(make_smem_ptr(shared_tensors.stages[0].smem_B.data()), InterleavedSmemLayoutB{});          // (BLK_N,BLK_K,PIPE)
 
     // Block scaling
-    Tensor sSFA = make_tensor(cute::make_smem_ptr(shared_tensors.smem_SFA.data()), make_layout(
-        make_shape(get<0>(shape(SmemLayoutSFA{})),
+    Tensor sSFA = make_tensor(cute::make_smem_ptr(shared_tensors.stages[0].smem_SFA.data()), make_layout(
+      make_shape(get<0>(shape(InterleavedSmemLayoutSFA{})),
                    get<1>(TileShape{}),
-                   make_shape(get<1>(shape(SmemLayoutSFA{})),
-                   get<2>(shape(SmemLayoutSFA{})))),
-        make_stride(get<0>(stride(SmemLayoutSFA{})), _0{},
-                    make_stride(get<1>(stride(SmemLayoutSFA{})), get<2>(stride(SmemLayoutSFA{}))))
+             make_shape(get<1>(shape(InterleavedSmemLayoutSFA{})),
+             get<2>(shape(InterleavedSmemLayoutSFA{})))),
+      make_stride(get<0>(stride(InterleavedSmemLayoutSFA{})), _0{},
+            make_stride(get<1>(stride(InterleavedSmemLayoutSFA{})), get<2>(stride(InterleavedSmemLayoutSFA{}))))
       ));                                                                                       // (BLK_M,BLK_N,(BLK_K,P))
-    Tensor sSFB = make_tensor(cute::make_smem_ptr(shared_tensors.smem_SFB.data()), make_layout(
+    Tensor sSFB = make_tensor(cute::make_smem_ptr(shared_tensors.stages[0].smem_SFB.data()), make_layout(
         make_shape(get<0>(TileShape{}),
-                   get<0>(shape(SmemLayoutSFB{})),
-                   make_shape(get<1>(shape(SmemLayoutSFB{})),
-                   get<2>(shape(SmemLayoutSFB{})))),
+             get<0>(shape(InterleavedSmemLayoutSFB{})),
+             make_shape(get<1>(shape(InterleavedSmemLayoutSFB{})),
+             get<2>(shape(InterleavedSmemLayoutSFB{})))),
         make_stride(_0{},
-                    get<0>(stride(SmemLayoutSFB{})),
-                    make_stride(get<1>(stride(SmemLayoutSFB{})),
-                    get<2>(stride(SmemLayoutSFB{}))))
+            get<0>(stride(InterleavedSmemLayoutSFB{})),
+            make_stride(get<1>(stride(InterleavedSmemLayoutSFB{})),
+            get<2>(stride(InterleavedSmemLayoutSFB{}))))
       ));                                                                                       // (BLK_M,BLK_N,(BLK_K,P))
 
     //
@@ -2405,7 +2413,6 @@ if ((StrassenMiGroup::hasM0() && !is_fused) || (is_fused && sub_m_idx == 0)) {
         auto tCrSFB_local = tCrSFB_tiled(m_split, _, _, _);
         auto accum_local = accum_tiled(m_split, _, _, _);
         copy(tCsSFA_tiled(m_split, _, _, _, make_coord(_0{}, read_stage)), tCrSFA_local);
-        bool is_last = (m_split == NumSplitsM{} - 1);
 
         if constexpr (ScalePromotionInterval != 4) {
           if (accumulation.prepare_if_needed()) {
@@ -2450,9 +2457,6 @@ if ((StrassenMiGroup::hasM0() && !is_fused) || (is_fused && sub_m_idx == 0)) {
           }
         }
         warpgroup_wait<0>();
-        if (is_last) {
-          pipeline.consumer_release(smem_pipe_release); // Unlock previous tile
-        }
         // Block scale the accumulators with reg tensor `tCrSFA_local` and `tCrSFB`
         if constexpr (ScaleMsPerWave == 1 && ScaleNsPerTile == 1) {
           ElementBlockScale scale_ab = tCrSFA_local(_0{});
@@ -2492,7 +2496,13 @@ if ((StrassenMiGroup::hasM0() && !is_fused) || (is_fused && sub_m_idx == 0)) {
 
   /// Perform a Consumer Epilogue to release all buffers
   CUTLASS_DEVICE void
-  mma_tail(MainloopPipeline, PipelineState, int) {}
+  mma_tail(MainloopPipeline pipeline, PipelineState smem_pipe_release, int k_tile_count) {
+    if (k_tile_count > 0) {
+      smem_pipe_release.advance(k_tile_count - 1);
+      warpgroup_wait<0>();
+      pipeline.consumer_release(smem_pipe_release);
+    }
+  }
 };
 
 /////////////////////////////////////////////////////////////////////////////////////////////////
