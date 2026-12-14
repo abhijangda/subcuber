@@ -1210,13 +1210,13 @@ struct CollectiveStrassenBuilder<
   static constexpr int PipelineStages = detail::compute_stage_count_with_blockwise_scale<detail::sm90_smem_capacity_bytes - KernelSmemCarveout,
       ElementAMma, ElementBMma, ElementBlockScale, TileShape_MNK, ScaleMsPerTile, ScaleNsPerTile>(StageCountType{});
   using DispatchPolicy = cute::conditional_t<IsArrayOfPointersGemm,
-    MainloopSm90ArrayTmaGmmaWarpSpecializedBlockScaling<PipelineStages, ClusterShape_MNK, KernelScheduleType>,
-    MainloopSm90TmaGmmaWarpSpecializedBlockScalingFP8<PipelineStages, ClusterShape_MNK, KernelScheduleType>>;
+    MainloopSm90ArrayTmaGmmaWarpSpecializedBlockwise<PipelineStages, ClusterShape_MNK, KernelScheduleType>,
+    MainloopSm90TmaGmmaWarpSpecializedBlockwiseFP8<PipelineStages, ClusterShape_MNK, KernelScheduleType>>;
 
   using SmemCopyAtomA = void;
   using SmemCopyAtomB = void;
 
-  using PresumDispatchPolicy = MainloopSm90TmaGmmaWarpSpecializedBlockScalingFP8<
+  using PresumDispatchPolicy = MainloopSm90TmaGmmaWarpSpecializedBlockwiseFP8<
       PipelineStages, Shape<_1,_1,_1>, KernelScheduleType>;
   using PresumTileShapeA = cute::conditional_t<cute::is_void_v<PresumTileShapeA_>, Shape<_4,_128>, PresumTileShapeA_>;
   using PresumTileShapeB = cute::conditional_t<cute::is_void_v<PresumTileShapeB_>, Shape<_4,_128>, PresumTileShapeB_>;

@@ -99,7 +99,7 @@ template <
   class SubMatLayoutB_>
 struct CollectiveStrassenMma<
     StrassenMiGroup_,
-    MainloopSm90TmaGmmaWarpSpecializedBlockScalingFP8<Stages, ClusterShape, KernelSchedule>,
+    MainloopSm90TmaGmmaWarpSpecializedBlockwiseFP8<Stages, ClusterShape, KernelSchedule>,
     TileShape_,
     ElementA_,
     StridePairA_,
@@ -139,7 +139,7 @@ struct CollectiveStrassenMma<
   using ProblemShape = ProblemShape_;
   using SubMatLayoutA = SubMatLayoutA_;
   using SubMatLayoutB = SubMatLayoutB_;
-  using DispatchPolicy = MainloopSm90TmaGmmaWarpSpecializedBlockScalingFP8<Stages, ClusterShape, KernelSchedule>;
+  using DispatchPolicy = MainloopSm90TmaGmmaWarpSpecializedBlockwiseFP8<Stages, ClusterShape, KernelSchedule>;
   using TileShape = TileShape_;
   using ElementA = ElementA_;
   using StrideA = cute::tuple_element_t<0,StridePairA_>;
@@ -301,6 +301,9 @@ struct CollectiveStrassenMma<
       "GmemTiledCopy - invalid SM90 TMA copy atom specified.");
   static_assert(cute::is_same_v<ElementAccumulator, ElementBlockScale>,
              "ElementAccumulator and ElementBlockScale should be same datatype");
+
+  using NumSplitsM = cute::C<get<0>(TileShape_{}) / 128>;
+  static_assert(NumSplitsM{} == 1 || NumSplitsM{} == 2);
 
   struct SharedStorage
   {
@@ -1928,7 +1931,7 @@ struct CollectiveStrassenMma<
                        PresumOutputs& all_presum_outputs, Params const& mainloop_params,
                        PresumStoreVecType& e2) {
     // uint thread_idx = threadIdx.x - 128;
-    if (StrassenMiGroup::hasM0() && StrassenMiGroup::AllPresums::computeAnyAPresum() &&
+    if (StrassenMiGroup::hasM0() && StrassenMiGroup::AllPresums::computeAnyAPresum() && presumIter > 0 &&
         presumIter < presumComputeIterationsA*1 and thread_idx < PresumComputeThreads) {
         if (true) {
           int presum_tile = presumIter/kPresumComputeIterationsA;
@@ -1994,7 +1997,7 @@ struct CollectiveStrassenMma<
                        PresumOutputs& all_presum_outputs, Params const& mainloop_params,
                        PresumStoreVecType& e2) {
     // uint thread_idx = threadIdx.x - 128;
-    if (((StrassenMiGroup::hasM1() && !is_fused) || is_fused) &&
+    if (((StrassenMiGroup::hasM1() && !is_fused) || is_fused) && presumIter > 0 &&
         StrassenMiGroup::AllPresums::computeAnyBPresum() &&
         presumIter < presumComputeIterationsB*1) {
         if (true) {
@@ -2054,34 +2057,37 @@ struct CollectiveStrassenMma<
     }
 
   template<
+    class AccumSlice,
     class EngineAccum,
     class LayoutAccum,
     class ScaleFactor
   >
   CUTLASS_DEVICE
-  void scale_if_needed(GmmaFP8Accumulation<EngineAccum, LayoutAccum>& accumulation, ScaleFactor scaleFactor) {
+  void scale_if_needed(AccumSlice & accum, GmmaFP8Accumulation<EngineAccum, LayoutAccum>& accumulation, ScaleFactor scaleFactor) {
     if constexpr (ScalePromotionInterval != 4) {
-      accumulation.scale_if_needed(scaleFactor);
+      accumulation.scale_if_needed(accum, scaleFactor);
     }
     else {
       // avoid unnecessary tests when granularity is the finnest
-      accumulation.scale(scaleFactor);
+      accumulation.scale(accum, scaleFactor);
     }
   }
+
   template<
+    class AccumSlice,
     class EngineAccum,
     class LayoutAccum,
     class ScaleFactor1,
     class ScaleFactor2
   >
   CUTLASS_DEVICE
-  void scale_if_needed(GmmaFP8Accumulation<EngineAccum, LayoutAccum>& accumulation, ScaleFactor1 scaleFactor1, ScaleFactor2 scaleFactor2) {
+  void scale_if_needed(AccumSlice & accum, GmmaFP8Accumulation<EngineAccum, LayoutAccum>& accumulation, ScaleFactor1 scaleFactor1, ScaleFactor2 scaleFactor2) {
     if constexpr (ScalePromotionInterval != 4) {
-      accumulation.scale_if_needed(scaleFactor1, scaleFactor2);
+      accumulation.scale_if_needed(accum, scaleFactor1, scaleFactor2);
     }
     else {
       // avoid unnecessary tests when granularity is the finnest
-      accumulation.scale(scaleFactor1, scaleFactor2);
+      accumulation.scale(accum, scaleFactor1, scaleFactor2);
     }
   }
 
@@ -2225,12 +2231,265 @@ struct CollectiveStrassenMma<
 
     if ((is_fused_m2_m3 || is_fused || IsFusedM4M5) && sub_m_idx > 0) tiled_mma.accumulate_ = GMMA::ScaleOut::One;
     else tiled_mma.accumulate_ = GMMA::ScaleOut::Zero;
+    // Tile accum
 
+    using NumSplitsM_Scale = cute::conditional_t<ScaleMsPerTile == 1, _1, NumSplitsM>;
+    static constexpr int ScaleMsPerWave = ScaleMsPerTile == 1 ? 1 : ScaleMsPerTile / NumSplitsM{};
+
+    auto accum_tiled = tiled_divide(accum, cute::tuple<_1, NumSplitsM>{});
+    auto tCrA_tiled = tiled_divide(tCrA, cute::tuple<_1, NumSplitsM>{});
+    auto tCsSFA_tiled = tiled_divide(tCsSFA, cute::tuple<_1, NumSplitsM_Scale>{});
+    auto tCrSFA_tiled = tiled_divide(tCrSFA, cute::tuple<_1, NumSplitsM_Scale>{});
+    auto tCrSFB_tiled = tiled_divide(tCrSFB, cute::tuple<_1, NumSplitsM_Scale>{});
+    // Temporary accumulator used by MMA
+    // On promotion, accumulated values are scaled and copied into `accum`
+    auto accum_temp = cute::make_fragment_like(accum_tiled(_0{}, _, _, _));
     // WAIT on smem_pipe_read until its data are available (phase bit flips from rdPhaseBit value)
     auto barrier_token = pipeline.consumer_try_wait(smem_pipe_read);
     pipeline.consumer_wait(smem_pipe_read, barrier_token);
-    GmmaFP8Accumulation accumulation(accum, ScalePromotionInterval, size<2>(tCrA));
+    GmmaFP8Accumulation accumulation(accum_temp, ScalePromotionInterval, size<2>(tCrA));
+
     warpgroup_fence_operand(accumulation());
+    // Mainloop GMMAs
+
+    CUTLASS_PRAGMA_NO_UNROLL
+    for ( ; k_tile_count > 1; --k_tile_count)
+    {
+      PresumStoreVecType e2;
+
+      pipeline.consumer_wait(smem_pipe_read, barrier_token);
+
+      //
+      // Compute on k_tile
+      //
+
+      int read_stage = smem_pipe_read.index();
+      bool last_presum_iters = require_presum_stores_in_last_iters && k_tile_count < PresumStages;
+if ((StrassenMiGroup::hasM0() && !is_fused) || (is_fused && sub_m_idx == 0)) {
+        last_presum_iters = last_presum_iters && presum_iter < presumComputeIterationsA + PresumStages;
+        presum_compute_store2(presumComputeIterationsA, thread_idx, prev_read_stage, last_presum_iters, presum_iter,
+                              m_coord, n_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_a()),
+                              iter_PresumA_M, shared_presum_tensors, presum_outputs, mainloop_params, e2);
+        presum_compute_store(presumComputeIterationsA, thread_idx, read_stage, 0, presum_iter,
+                             m_coord, n_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_a()),
+                             sub_m_idx, iter_PresumA_M, shared_presum_tensors, presum_outputs, mainloop_params);
+      } else if ((StrassenMiGroup::hasM1() && !is_fused) || (is_fused && sub_m_idx == 1)) {
+        last_presum_iters = last_presum_iters && presum_iter < presumComputeIterationsB + PresumStages;
+        presum_compute_store2_b(presumComputeIterationsB, thread_idx, prev_read_stage, last_presum_iters, presum_iter,
+                                m_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_b()), n_coord, iter_PresumB_M, shared_presum_tensors, presum_outputs, mainloop_params, e2);
+        presum_compute_store_b(presumComputeIterationsB, thread_idx, read_stage, 0, presum_iter,
+                               m_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_b()),
+                               n_coord, sub_m_idx, iter_PresumB_M, shared_presum_tensors, presum_outputs, mainloop_params);
+      }
+      prev_read_stage = read_stage;
+
+      // Load per block scale values from shared memory to registers (at most twice per block along M and/or N)
+      copy(tCsSFB(_,_,_,make_coord(_0{}, read_stage)), tCrSFB);
+
+      CUTLASS_PRAGMA_UNROLL
+      for (int m_split = 0; m_split < NumSplitsM{}; ++m_split) {
+        auto tCrA_local = tCrA_tiled(m_split, _, _, _, _);
+        auto tCrSFA_local = tCrSFA_tiled(m_split, _, _, _);
+        auto tCrSFB_local = tCrSFB_tiled(m_split, _, _, _);
+        auto accum_local = accum_tiled(m_split, _, _, _);
+        copy(tCsSFA_tiled(m_split, _, _, _, make_coord(_0{}, read_stage)), tCrSFA_local);
+        bool is_last = (m_split == NumSplitsM{} - 1);
+
+        if constexpr (ScalePromotionInterval != 4) {
+          if (accumulation.prepare_if_needed()) {
+            tiled_mma.accumulate_ = GMMA::ScaleOut::Zero;
+          }
+        }
+        else {
+          // Always zero out the accumulator for finest granularity
+          tiled_mma.accumulate_ = GMMA::ScaleOut::Zero;
+        }
+
+        warpgroup_fence_operand(accumulation());
+        warpgroup_arrive();
+        // Unroll the K mode manually to set scale D to 1
+        CUTLASS_PRAGMA_UNROLL
+        for (int k_block = 0; k_block < size<2>(tCrA); ++k_block) {
+          // (V,M) x (V,N) => (V,M,N)
+          cute::gemm(tiled_mma, tCrA_local(_,_,k_block,read_stage), tCrB(_,_,k_block,read_stage), accumulation());
+          tiled_mma.accumulate_ = GMMA::ScaleOut::One;
+        }
+        warpgroup_commit_batch();
+
+        /// Wait on the GMMA barrier for K_PIPE_MMAS (or fewer) outstanding to ensure smem_pipe_write is consumed
+        warpgroup_fence_operand(accumulation());
+
+
+        if constexpr (ScaleMsPerWave == 1 && ScaleNsPerTile == 1) {
+          tCrSFA_local(_0{}) = tCrSFA_local(_0{}) * tCrSFB(_0{});
+        }
+        if constexpr (ScaleMsPerWave  > 1 && ScaleNsPerTile == 1) {
+          ElementBlockScale scale_b = tCrSFB(_0{});
+          CUTLASS_PRAGMA_UNROLL
+          for (int i = 0; i < size(filter_zeros(tCrSFA_local)); i++) {
+            filter_zeros(tCrSFA_local)(i) = filter_zeros(tCrSFA_local)(i) * scale_b;
+          }
+        }
+        if constexpr (ScaleMsPerWave == 1 && ScaleNsPerTile  > 1) {
+          ElementBlockScale scale_a = tCrSFA_local(_0{});
+          CUTLASS_PRAGMA_UNROLL
+          for (int i = 0; i < size(filter_zeros(tCrSFB_local)); i++) {
+            filter_zeros(tCrSFB_local)(i) = filter_zeros(tCrSFB_local)(i) * scale_a;
+          }
+        }
+
+        warpgroup_wait<0>();
+        if (is_last) {
+          pipeline.consumer_release(smem_pipe_release); // Unlock previous tile
+          ++smem_pipe_read;
+          barrier_token = pipeline.consumer_try_wait(smem_pipe_read);
+        }
+        // Block scale the accumulators with reg tensor `tCrSFA_local` and `tCrSFB`
+        if constexpr (ScaleMsPerWave == 1 && ScaleNsPerTile == 1) {
+          ElementBlockScale scale_ab = tCrSFA_local(_0{});
+          scale_if_needed(accum_local, accumulation, scale_ab);
+        }
+        if constexpr (ScaleMsPerWave  > 1 && ScaleNsPerTile == 1) {
+          scale_if_needed(accum_local, accumulation, tCrSFA_local);
+        }
+        if constexpr (ScaleMsPerWave == 1 && ScaleNsPerTile  > 1) {
+          scale_if_needed(accum_local, accumulation, tCrSFB_local);
+        }
+        if constexpr (ScaleMsPerWave  > 1 && ScaleNsPerTile  > 1) {
+          scale_if_needed(accum_local, accumulation, tCrSFA_local, tCrSFB_local);
+        }
+
+        if (is_last) {
+          // Advance smem_pipe_read and smem_pipe_release
+          ++smem_pipe_release;
+        }
+      } // end for (m_split)
+      presum_iter++;
+    }
+    if (k_tile_count) {
+      PresumStoreVecType e2;
+
+      pipeline.consumer_wait(smem_pipe_read, barrier_token);
+
+      //
+      // Compute on k_tile
+      //
+
+      int read_stage = smem_pipe_read.index();
+      bool last_presum_iters = require_presum_stores_in_last_iters && k_tile_count < PresumStages;
+
+      if ((StrassenMiGroup::hasM0() && !is_fused) || (is_fused && sub_m_idx == 0)) {
+        last_presum_iters = last_presum_iters && presum_iter < presumComputeIterationsA + PresumStages;
+        presum_compute_store2(presumComputeIterationsA, thread_idx, prev_read_stage, last_presum_iters, presum_iter,
+                              m_coord, n_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_a()),
+                              iter_PresumA_M, shared_presum_tensors, presum_outputs, mainloop_params, e2);
+        presum_compute_store(presumComputeIterationsA, thread_idx, read_stage, 0, presum_iter,
+                             m_coord, n_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_a()),
+                             sub_m_idx, iter_PresumA_M, shared_presum_tensors, presum_outputs, mainloop_params);
+      } else if ((StrassenMiGroup::hasM1() && !is_fused) || (is_fused && sub_m_idx == 1)) {
+        last_presum_iters = last_presum_iters && presum_iter < presumComputeIterationsB + PresumStages;
+        presum_compute_store2_b(presumComputeIterationsB, thread_idx, prev_read_stage, last_presum_iters, presum_iter,
+                                m_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_b()), n_coord, iter_PresumB_M, shared_presum_tensors, presum_outputs, mainloop_params, e2);
+        presum_compute_store_b(presumComputeIterationsB, thread_idx, read_stage, 0, presum_iter,
+                               m_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_b()),
+                               n_coord, sub_m_idx, iter_PresumB_M, shared_presum_tensors, presum_outputs, mainloop_params);
+      }
+      prev_read_stage = read_stage;
+
+      // Load per block scale values from shared memory to registers (at most twice per block along M and/or N)
+      copy(tCsSFB(_,_,_,make_coord(_0{}, read_stage)), tCrSFB);
+      CUTLASS_PRAGMA_UNROLL
+      for (int m_split = 0; m_split < NumSplitsM{}; ++m_split) {
+        auto tCrA_local = tCrA_tiled(m_split, _, _, _, _);
+        auto tCrSFA_local = tCrSFA_tiled(m_split, _, _, _);
+        auto tCrSFB_local = tCrSFB_tiled(m_split, _, _, _);
+        auto accum_local = accum_tiled(m_split, _, _, _);
+        copy(tCsSFA_tiled(m_split, _, _, _, make_coord(_0{}, read_stage)), tCrSFA_local);
+        bool is_last = (m_split == NumSplitsM{} - 1);
+
+        if constexpr (ScalePromotionInterval != 4) {
+          if (accumulation.prepare_if_needed()) {
+            tiled_mma.accumulate_ = GMMA::ScaleOut::Zero;
+          }
+        }
+        else {
+          // Always zero out the accumulator for finest granularity
+          tiled_mma.accumulate_ = GMMA::ScaleOut::Zero;
+        }
+
+        warpgroup_fence_operand(accumulation());
+        warpgroup_arrive();
+        // Unroll the K mode manually to set scale D to 1
+        CUTLASS_PRAGMA_UNROLL
+        for (int k_block = 0; k_block < size<2>(tCrA); ++k_block) {
+          // (V,M) x (V,N) => (V,M,N)
+          cute::gemm(tiled_mma, tCrA_local(_,_,k_block,read_stage), tCrB(_,_,k_block,read_stage), accumulation());
+          tiled_mma.accumulate_ = GMMA::ScaleOut::One;
+        }
+        warpgroup_commit_batch();
+
+        /// Wait on the GMMA barrier for K_PIPE_MMAS (or fewer) outstanding to ensure smem_pipe_write is consumed
+        warpgroup_fence_operand(accumulation());
+
+
+        if constexpr (ScaleMsPerWave == 1 && ScaleNsPerTile == 1) {
+          tCrSFA_local(_0{}) = tCrSFA_local(_0{}) * tCrSFB(_0{});
+        }
+        if constexpr (ScaleMsPerWave  > 1 && ScaleNsPerTile == 1) {
+          ElementBlockScale scale_b = tCrSFB(_0{});
+          CUTLASS_PRAGMA_UNROLL
+          for (int i = 0; i < size(filter_zeros(tCrSFA_local)); i++) {
+            filter_zeros(tCrSFA_local)(i) = filter_zeros(tCrSFA_local)(i) * scale_b;
+          }
+        }
+        if constexpr (ScaleMsPerWave == 1 && ScaleNsPerTile  > 1) {
+          ElementBlockScale scale_a = tCrSFA_local(_0{});
+          CUTLASS_PRAGMA_UNROLL
+          for (int i = 0; i < size(filter_zeros(tCrSFB_local)); i++) {
+            filter_zeros(tCrSFB_local)(i) = filter_zeros(tCrSFB_local)(i) * scale_a;
+          }
+        }
+        warpgroup_wait<0>();
+        if (is_last) {
+          pipeline.consumer_release(smem_pipe_release); // Unlock previous tile
+        }
+        // Block scale the accumulators with reg tensor `tCrSFA_local` and `tCrSFB`
+        if constexpr (ScaleMsPerWave == 1 && ScaleNsPerTile == 1) {
+          ElementBlockScale scale_ab = tCrSFA_local(_0{});
+          scale_if_needed(accum_local, accumulation, scale_ab);
+        }
+        if constexpr (ScaleMsPerWave  > 1 && ScaleNsPerTile == 1) {
+          scale_if_needed(accum_local, accumulation, tCrSFA_local);
+        }
+        if constexpr (ScaleMsPerWave == 1 && ScaleNsPerTile  > 1) {
+          scale_if_needed(accum_local, accumulation, tCrSFB_local);
+        }
+        if constexpr (ScaleMsPerWave  > 1 && ScaleNsPerTile  > 1) {
+          scale_if_needed(accum_local, accumulation, tCrSFA_local, tCrSFB_local);
+        }
+        if constexpr (ScalePromotionInterval != 4) {
+          // residues only exists when granularity is not the finnest
+          if constexpr (ScaleMsPerTile == 1 && ScaleNsPerTile == 1) {
+            ElementBlockScale scale_ab = tCrSFA_local(_0{});
+            accumulation.scale_residue_if_needed(accum_local, scale_ab);
+          }
+          if constexpr (ScaleMsPerTile  > 1 && ScaleNsPerTile == 1) {
+            accumulation.scale_residue_if_needed(accum_local, tCrSFA_local);
+          }
+          if constexpr (ScaleMsPerTile == 1 && ScaleNsPerTile  > 1) {
+            accumulation.scale_residue_if_needed(accum_local, tCrSFB_local);
+          }
+          if constexpr (ScaleMsPerTile  > 1 && ScaleNsPerTile  > 1) {
+            accumulation.scale_residue_if_needed(accum_local, tCrSFA_local, tCrSFB_local);
+          }
+        }
+
+        warpgroup_fence_operand(accumulation());
+        presum_iter++;
+      } // end for (m_split)
+    }
+
+    /*
     {
       int read_stage = smem_pipe_read.index();
 
@@ -2521,6 +2780,7 @@ struct CollectiveStrassenMma<
     }
 
     warpgroup_fence_operand(accumulation());
+    */
   }
 
   /// Perform a Consumer Epilogue to release all buffers

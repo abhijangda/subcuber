@@ -59,6 +59,7 @@ public:
     uint64_t start_linear_idx = 0;
     uint64_t total_tiles = 0;
     uint64_t problem_blocks_along_raster_order = 0;
+    int32_t log_swizzle_size = 0;
   } current_group_info_;
 
 public:
@@ -242,6 +243,25 @@ public:
     return true;
   }
 
+  // Calculate the log of the swizzle size based on the problem CTAs and the max swizzle size
+  CUTLASS_DEVICE
+  static int32_t
+  get_log_swizzle_size(int problem_ctas_m, int problem_ctas_n, int max_swizzle_size) {
+    int min_cta_dim = platform::min(problem_ctas_m, problem_ctas_n);
+    if (max_swizzle_size >= 8 && min_cta_dim >= 6) {
+      return 3;
+    }
+    else if (max_swizzle_size >= 4 && min_cta_dim >= 3) {
+      return 2;
+    }
+    else if (max_swizzle_size >= 2 && min_cta_dim >= 2) {
+      return 1;
+    }
+    else {
+      return 0;
+    }
+  }
+
   StrassenPersistentTileSchedulerSm90Group() = default;
 
   CUTLASS_DEVICE explicit StrassenPersistentTileSchedulerSm90Group(Params const& params_, SchedulerResponse* response_ptr) : scheduler_params(params_), response_ptr_(response_ptr) {
@@ -272,8 +292,9 @@ public:
       ctas_along_m = scheduler_params.divmod_cta_shape_m_.divide(cute::shape<0>(problem_shape) +  scheduler_params.divmod_cta_shape_m_.divisor - 1);
       ctas_along_n = scheduler_params.divmod_cta_shape_n_.divide(cute::shape<1>(problem_shape) +  scheduler_params.divmod_cta_shape_n_.divisor - 1);
     }
-    auto problem_blocks_m = round_up(ctas_along_m, (1 << params_.log_swizzle_size_) * params_.cluster_shape_.m());
-    auto problem_blocks_n = round_up(ctas_along_n, (1 << params_.log_swizzle_size_) * params_.cluster_shape_.n());
+    current_group_info_.log_swizzle_size = get_log_swizzle_size(ctas_along_m, ctas_along_n, params_.max_swizzle_size_);
+    auto problem_blocks_m = round_up(ctas_along_m, (1 << current_group_info_.log_swizzle_size) * params_.cluster_shape_.m());
+    auto problem_blocks_n = round_up(ctas_along_n, (1 << current_group_info_.log_swizzle_size) * params_.cluster_shape_.n());
     current_group_info_.total_tiles = problem_blocks_m * problem_blocks_n;
     current_group_info_.problem_blocks_along_raster_order = params_.raster_order_ == RasterOrder::AlongN ? problem_blocks_n : problem_blocks_m;
 
@@ -425,7 +446,7 @@ public:
               scheduler_params.divmod_cluster_shape_minor_,
               scheduler_params.divmod_cta_shape_m_,
               scheduler_params.divmod_cta_shape_n_,
-              scheduler_params.log_swizzle_size_, 
+              scheduler_params.max_swizzle_size_, 
               scheduler_params.raster_order_);
   }
 

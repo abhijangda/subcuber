@@ -20,7 +20,7 @@ ifeq ($(ARCH), AMPERE)
 endif
 
 NVCC = /usr/local/cuda/bin/nvcc
-NVCC_FLAGS = -std=c++17 -O3 -Xptxas -v --split-compile=$(SPLIT_COMPILE) -DCUTLASS_API_v2
+NVCC_FLAGS = -std=c++20 -O3 -Xptxas -v --split-compile=$(SPLIT_COMPILE) -DCUTLASS_API_v2
 INCLUDES = -I $(STRASSEN_CUTLASS) -I $(CUTLASS) -I $(CUTLASS_COMMON) -I $(UTIL_INCLUDE) -I $(STRASSEN_CUTLASS_COMMON) -I $(SRC_INCLUDE)
 
 # Targets
