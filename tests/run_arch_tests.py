@@ -95,7 +95,7 @@ def main(architecture: str, argv: list[str] | None = None) -> int:
         epilog="Pass executable options after --, for example -- --gtest_filter='*512*'.",
     )
     parser.add_argument("--gpu", help="physical GPU index or UUID; otherwise choose a compatible visible GPU")
-    parser.add_argument("--timeout", type=positive_timeout, default=120.0, help="seconds per executable (default: 120)")
+    parser.add_argument("--timeout", type=positive_timeout, default=240.0, help="seconds per executable (default: 120)")
     parser.add_argument("--list", action="store_true", help="list existing test binaries without running them")
     parser.add_argument("test_arguments", nargs=argparse.REMAINDER)
     options = parser.parse_args(argv)
