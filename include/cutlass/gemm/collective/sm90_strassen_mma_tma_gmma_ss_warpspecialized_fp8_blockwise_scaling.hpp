@@ -169,8 +169,8 @@ struct CollectiveStrassenMma<
   static const int NumMMAThreads = size(TiledMma{});
   static const uint PresumComputeElemsPerIter = (size<0>(PresumTileShapeA{}) * size<1>(PresumTileShapeA{}) * sizeof(ElementA))/sizeof(float);
   static const uint PresumComputeThreads = MIN(NumMMAThreads, PresumComputeElemsPerIter);
-  using PresumVecTypeA = Array<ElementA, (size<0>(PresumTileShapeA{})*sizeof(ElementA))/sizeof(ElementA)>;
-  using PresumVecTypeB = Array<ElementA, (size<0>(PresumTileShapeB{})*sizeof(ElementA))/sizeof(ElementA)>;
+  using PresumVecTypeA = Array<ElementA, ((size<0>(PresumTileShapeA{}) * size<1>(PresumTileShapeA{}))/PresumComputeThreads*sizeof(ElementA))/sizeof(ElementA)>;
+  using PresumVecTypeB = Array<ElementA, ((size<0>(PresumTileShapeB{}) * size<1>(PresumTileShapeB{}))/PresumComputeThreads*sizeof(ElementA))/sizeof(ElementA)>;
   using PresumComputeType = ElementAccumulator;
   using PresumComputeToIOTypeA = NumericArrayConverter<ElementA, PresumComputeType, PresumVecTypeA::kElements>;
   using PresumIOToComputeTypeA = NumericArrayConverter<PresumComputeType, ElementA, PresumVecTypeA::kElements>;
@@ -180,7 +180,7 @@ struct CollectiveStrassenMma<
                                        cute::is_same_v<SubMatLayoutB, cutlass::layout::StrassenLayout>;
 
   static constexpr int PresumStoreWarpSize = PresumComputeThreads/4;
-  static const int kPresumThreads = PresumComputeThreads/4 * (size<0>(PresumTileShapeA{})/4);//TODO: Pass this from StrassenGemmKernel
+  static const int kPresumThreads = PresumComputeThreads/4 * (size<0>(PresumTileShapeA{})/8);//TODO: Pass this from StrassenGemmKernel
   using PresumStoreVecType = Array<ElementA, (size<0>(PresumTileShapeA{}) * size<1>(PresumTileShapeA{}))/kPresumThreads>;
   using PresumGlobalIteratorA = PresumDetail::GlobalIterator<ElementA, kPresumThreads,  
                                                              PresumShape, PresumStoreVecType, false, true, false>;
@@ -1938,10 +1938,11 @@ struct CollectiveStrassenMma<
                        PresumTensorStorage& shared_presum_tensors,
                        PresumOutputs& all_presum_outputs, Params const& mainloop_params,
                        PresumStoreVecType& e2) {
-    // uint thread_idx = threadIdx.x - 128;
-    if (StrassenMiGroup::hasM0() && StrassenMiGroup::AllPresums::computeAnyAPresum() && presumIter > 0 &&
-        presumIter < presumComputeIterationsA*1 and thread_idx < PresumComputeThreads) {
-        if (true) {
+    --presumIter;
+    if (StrassenMiGroup::hasM0() && StrassenMiGroup::AllPresums::computeAnyAPresum() && last_presum_iters &&
+      presumIter >= 0 && presumIter < presumComputeIterationsA) {
+      asm volatile("bar.cta.sync %0, %1;" : : "r"(4), "r"(NumMMAThreads) : "memory");
+      if (thread_idx < PresumComputeThreads) {
           int presum_tile = presumIter/kPresumComputeIterationsA;
           presumIter = presumIter - presum_tile*kPresumComputeIterationsA;
           iter_PresumA_M.reset(presum_tile);
@@ -2273,7 +2274,7 @@ struct CollectiveStrassenMma<
 
       int read_stage = smem_pipe_read.index();
       bool last_presum_iters = require_presum_stores_in_last_iters && k_tile_count < PresumStages;
-if ((StrassenMiGroup::hasM0() && !is_fused) || (is_fused && sub_m_idx == 0)) {
+      if ((StrassenMiGroup::hasM0() && !is_fused) || (is_fused && sub_m_idx == 0)) {
         last_presum_iters = last_presum_iters && presum_iter < presumComputeIterationsA + PresumStages;
         presum_compute_store2(presumComputeIterationsA, thread_idx, prev_read_stage, last_presum_iters, presum_iter,
                               m_coord, n_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_a()),
@@ -2374,6 +2375,7 @@ if ((StrassenMiGroup::hasM0() && !is_fused) || (is_fused && sub_m_idx == 0)) {
       } // end for (m_split)
       presum_iter++;
     }
+
     if (k_tile_count) {
       PresumStoreVecType e2;
 
@@ -2489,8 +2491,22 @@ if ((StrassenMiGroup::hasM0() && !is_fused) || (is_fused && sub_m_idx == 0)) {
         }
 
         warpgroup_fence_operand(accumulation());
-        presum_iter++;
       } // end for (m_split)
+      presum_iter++;
+    }
+
+    PresumStoreVecType e2;
+    if ((StrassenMiGroup::hasM0() && !is_fused) || (is_fused && sub_m_idx == 0)) {
+      bool last_presum_iters = require_presum_stores_in_last_iters && presum_iter < presumComputeIterationsA + PresumStages;
+      presum_compute_store2(presumComputeIterationsA, thread_idx, prev_read_stage, last_presum_iters, presum_iter,
+                            m_coord, n_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_a()),
+                            iter_PresumA_M, shared_presum_tensors, presum_outputs, mainloop_params, e2);
+    } else if ((StrassenMiGroup::hasM1() && !is_fused) || (is_fused && sub_m_idx == 1)) {
+      --presum_iter;
+      bool last_presum_iters = require_presum_stores_in_last_iters && presum_iter < presumComputeIterationsB + PresumStages;
+      presum_compute_store2_b(presumComputeIterationsB, thread_idx, prev_read_stage, last_presum_iters, presum_iter,
+                              m_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_b()),
+                              n_coord, iter_PresumB_M, shared_presum_tensors, presum_outputs, mainloop_params, e2);
     }
   }
 

@@ -1690,6 +1690,9 @@ struct SM90_BULK_TMA_ADD_S2G
 
     // Predication for TMA store (one warp issues TMA store)
     bool issue_tma_store = (thread_idx / NumThreadsPerWarp) == 0;
+    // Swizzle padding is outside this quadrant, but can still be inside the full D descriptor.
+    bool store_in_quadrant = m_coord * size<0>(TileShapeMNK{}) < M/2 &&
+                             n_coord * size<1>(TileShapeMNK{}) < N/2;
 
     // In the reuse smem configuration we have StagesC smem buffers and at most StagesD committed TMA stores in flight.
     // The TMA store pipeline producer acquire returns when at most StagesD-1 committed stores are in-flight, so we can
@@ -1714,7 +1717,7 @@ struct SM90_BULK_TMA_ADD_S2G
       cutlass::arch::fence_view_async_shared(); // ensure smem writes are visible to TMA
       synchronize(); // ensure all threads have issued their async fence
       if constexpr (is_destination_supported) {
-        if (issue_tma_store) {
+        if (issue_tma_store && store_in_quadrant) {
           if (use_tma_first_store) {
             if (thread_idx == 0) {
               copy(tma_add_dorm,
@@ -1755,7 +1758,7 @@ struct SM90_BULK_TMA_ADD_S2G
       }
 
       // Post async fence, pre TMA commit callback entry point
-      cst_callbacks.tma_store(epi_m, epi_n, store_pipe_producer_state.count(), issue_tma_store);
+      cst_callbacks.tma_store(epi_m, epi_n, store_pipe_producer_state.count(), issue_tma_store && store_in_quadrant);
 
       // Commit the TMA stores for this stage
       if (issue_tma_store) {
