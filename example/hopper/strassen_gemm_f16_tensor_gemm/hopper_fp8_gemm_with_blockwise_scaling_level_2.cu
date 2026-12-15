@@ -160,12 +160,12 @@ using EpilogueScheduleM0 = cutlass::epilogue::TmaWarpSpecialized;
 using KernelScheduleM2To6 = KernelScheduleM0;
 using EpilogueScheduleM2To6 = EpilogueScheduleM0;
 #elif defined(COOPERATIVE)
-using TileShapeM0           = Shape<_128,_128,_128>;                           // Threadblock-level tile size
-using TileShapeM2To6        = Shape<_128,_128,_128>;
+using TileShapeM0           = Shape<_256,_128,_128>;                           // Threadblock-level tile size
+using TileShapeM2To6        = Shape<_256,_128,_128>;
 using ClusterShape        = Shape<_2,_1,_1>;                                // Shape of the threadblocks in a cluster
-const uint StageCountTypeM0   = 5;
-const uint StageCountTypeM2M6 = cute::is_void_v<ElementC> ? 5 : 5;
-const uint StageCountTypeM4M5 = cute::is_void_v<ElementC> ? 5 : 5;
+const uint StageCountTypeM0   = 4;
+const uint StageCountTypeM2M6 = cute::is_void_v<ElementC> ? 4 : 4;
+const uint StageCountTypeM4M5 = cute::is_void_v<ElementC> ? 4 : 4;
 using PresumTileShapeA    = Shape<_4, _128>;
 using PresumTileShapeB    = Shape<_4, _128>;
 using KernelScheduleM2To6 = cutlass::gemm::KernelTmaWarpSpecializedCooperativeFP8BlockScaledAccum;       // Kernel to launch based on the default setting in the Collective Builder
