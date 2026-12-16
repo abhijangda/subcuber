@@ -1831,8 +1831,8 @@ struct CollectiveStrassenMma<
       a3 = *(PresumVecTypeA*)smem_a3_ptr;
     }
 
-    if (condition)
-      asm volatile("bar.cta.sync %0, %1;" : : "r"(4), "r"(NumMMAThreads));
+    // if (condition) //This barrier is not needed
+      // asm volatile("bar.cta.sync %0, %1;" : : "r"(4), "r"(NumMMAThreads));
 
     if (condition and thread_idx < PresumComputeThreads) {
       PresumIOToComputeTypeA presum_io_to_compute_type;
@@ -1872,6 +1872,7 @@ struct CollectiveStrassenMma<
                        PresumGlobalIteratorB iter_PresumB_M,
                        PresumTensorStorage& shared_presum_tensors,
                        PresumOutputs& all_presum_outputs, Params const& mainloop_params) {
+    return;
     if (((StrassenMiGroup::hasM1() && !is_fused) || is_fused) &&
         StrassenMiGroup::AllPresums::computeAnyBPresum() &&
         presumIter < presumComputeIterationsB*1) {
@@ -2006,6 +2007,7 @@ struct CollectiveStrassenMma<
                        PresumOutputs& all_presum_outputs, Params const& mainloop_params,
                        PresumStoreVecType& e2) {
     // uint thread_idx = threadIdx.x - 128;
+    return;
     if (((StrassenMiGroup::hasM1() && !is_fused) || is_fused) && presumIter > 0 &&
         StrassenMiGroup::AllPresums::computeAnyBPresum() &&
         presumIter < presumComputeIterationsB*1) {
