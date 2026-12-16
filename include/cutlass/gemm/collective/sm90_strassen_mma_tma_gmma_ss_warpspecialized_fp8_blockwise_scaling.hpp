@@ -1546,13 +1546,10 @@ struct CollectiveStrassenMma<
         Tensor tAsA2 = block_tma_presum_ld_a.partition_D(sA2_tile);
         Tensor tAsA3 = block_tma_presum_ld_a.partition_D(sA3_tile);
 
-        cute::tma_store_wait<3>();
-        copy(mainloop_params.tma_load_presumld_a.with(*presum_tma_barrier), tAgA0, tAsA0(_,_,_));
-        cute::tma_store_wait<2>();
-        copy(mainloop_params.tma_load_presumld_a.with(*presum_tma_barrier), tAgA1, tAsA1(_,_,_));
-        cute::tma_store_wait<1>();
-        copy(mainloop_params.tma_load_presumld_a.with(*presum_tma_barrier), tAgA2, tAsA2(_,_,_));
         cute::tma_store_wait<0>();
+        copy(mainloop_params.tma_load_presumld_a.with(*presum_tma_barrier), tAgA0, tAsA0(_,_,_));
+        copy(mainloop_params.tma_load_presumld_a.with(*presum_tma_barrier), tAgA1, tAsA1(_,_,_));
+        copy(mainloop_params.tma_load_presumld_a.with(*presum_tma_barrier), tAgA2, tAsA2(_,_,_));
         copy(mainloop_params.tma_load_presumld_a.with(*presum_tma_barrier), tAgA3, tAsA3(_,_,_));
       }
 
@@ -1630,8 +1627,8 @@ struct CollectiveStrassenMma<
                                   presum_tile*size<1>(TileShape{}) + iter_PresumA_M.tb_offset.column(),
                                   wid*iter_PresumA_M.extent.row() +
                                   iter_PresumA_M.tb_offset.row() + presum_write_iter*size<0>(PresumTileShapeA{}), 0);
-            asm volatile("cp.async.bulk.commit_group;");
           }
+          cute::tma_store_arrive();
         } else if (sub_m_idx == 1 && validTB_B) {
           int presum_write_iter = presum_k_iter - PresumStages;
           int presum_tile = presum_write_iter/kPresumComputeIterationsB;
@@ -2274,23 +2271,7 @@ struct CollectiveStrassenMma<
       //
 
       int read_stage = smem_pipe_read.index();
-      if ((StrassenMiGroup::hasM0() && !is_fused) || (is_fused && sub_m_idx == 0)) {
-        presum_compute_store(presumComputeIterationsA, thread_idx, read_stage, 0, presum_iter,
-                             m_coord, n_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_a()),
-                             sub_m_idx, iter_PresumA_M, shared_presum_tensors, presum_outputs, mainloop_params);
-        bool last_presum_iters = require_presum_stores_in_last_iters && k_tile_count <= PresumStages;
-        presum_compute_store2(presumComputeIterationsA, thread_idx, read_stage, last_presum_iters, presum_iter,
-                              m_coord, n_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_a()),
-                              iter_PresumA_M, shared_presum_tensors, presum_outputs, mainloop_params, e2);
-      } else if ((StrassenMiGroup::hasM1() && !is_fused) || (is_fused && sub_m_idx == 1)) {
-        presum_compute_store_b(presumComputeIterationsB, thread_idx, read_stage, 0, presum_iter,
-                               m_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_b()),
-                               n_coord, sub_m_idx, iter_PresumB_M, shared_presum_tensors, presum_outputs, mainloop_params);
-        bool last_presum_iters = require_presum_stores_in_last_iters && k_tile_count < PresumStages &&
-               presum_iter < presumComputeIterationsB + PresumStages;
-        presum_compute_store2_b(presumComputeIterationsB, thread_idx, prev_read_stage, last_presum_iters, presum_iter,
-                                m_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_b()), n_coord, iter_PresumB_M, shared_presum_tensors, presum_outputs, mainloop_params, e2);
-      }
+
       prev_read_stage = read_stage;
 
       // Load per block scale values from shared memory to registers (at most twice per block along M and/or N)
@@ -2325,7 +2306,25 @@ struct CollectiveStrassenMma<
           tiled_mma.accumulate_ = GMMA::ScaleOut::One;
         }
         warpgroup_commit_batch();
-
+        if (m_split == 0) {
+          if ((StrassenMiGroup::hasM0() && !is_fused) || (is_fused && sub_m_idx == 0)) {
+            presum_compute_store(presumComputeIterationsA, thread_idx, read_stage, 0, presum_iter,
+                                m_coord, n_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_a()),
+                                sub_m_idx, iter_PresumA_M, shared_presum_tensors, presum_outputs, mainloop_params);
+            bool last_presum_iters = require_presum_stores_in_last_iters && k_tile_count <= PresumStages;
+            presum_compute_store2(presumComputeIterationsA, thread_idx, read_stage, last_presum_iters, presum_iter,
+                                  m_coord, n_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_a()),
+                                  iter_PresumA_M, shared_presum_tensors, presum_outputs, mainloop_params, e2);
+          } else if ((StrassenMiGroup::hasM1() && !is_fused) || (is_fused && sub_m_idx == 1)) {
+            presum_compute_store_b(presumComputeIterationsB, thread_idx, read_stage, 0, presum_iter,
+                                  m_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_b()),
+                                  n_coord, sub_m_idx, iter_PresumB_M, shared_presum_tensors, presum_outputs, mainloop_params);
+            bool last_presum_iters = require_presum_stores_in_last_iters && k_tile_count < PresumStages &&
+                  presum_iter < presumComputeIterationsB + PresumStages;
+            presum_compute_store2_b(presumComputeIterationsB, thread_idx, read_stage, last_presum_iters, presum_iter,
+                                    m_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_b()), n_coord, iter_PresumB_M, shared_presum_tensors, presum_outputs, mainloop_params, e2);
+          }
+        }
         /// Wait on the GMMA barrier for K_PIPE_MMAS (or fewer) outstanding to ensure smem_pipe_write is consumed
         warpgroup_fence_operand(accumulation());
 
