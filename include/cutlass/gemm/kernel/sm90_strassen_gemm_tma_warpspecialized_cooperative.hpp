@@ -164,8 +164,9 @@ public:
   static constexpr size_t MainloopStageBytes = sizeof(typename CollectiveMainloop::StageStorage);
   static constexpr size_t EpilogueStorageBytes = sizeof(EpilogueTensorStorage);
   static constexpr size_t MainloopStorageBytes = sizeof(MainloopTensorStorage);
+  static constexpr size_t PresumStorageBytes = sizeof(typename CollectiveMainloop::PresumTensorStorage);
   static constexpr size_t MaxSm90SharedMemory = 228*1024;
-  static constexpr bool ReuseMainloopEpilogueStorage = MainloopStorageBytes + EpilogueStorageBytes >= MaxSm90SharedMemory &&
+  static constexpr bool ReuseMainloopEpilogueStorage = PresumStorageBytes + MainloopStorageBytes + EpilogueStorageBytes >= MaxSm90SharedMemory &&
                                                        EpilogueStorageBytes <= MainloopStageBytes;
 
   struct TensorStorage1 : cute::aligned_struct<128, _1> {
@@ -1075,8 +1076,8 @@ public:
     } // Producer Warp Group End
 
     else if (warp_group_role == WarpGroupRole::Consumer0 || warp_group_role == WarpGroupRole::Consumer1) {
-      work_tile_info = scheduler.initial_work_tile_info(ClusterShape{});
       cutlass::arch::warpgroup_reg_alloc<MmaRegisterRequirement>();
+      work_tile_info = scheduler.initial_work_tile_info(ClusterShape{});
       CollectiveEpilogue collective_epilogue(params.epilogue, epilogue_tensors);
       const int mma_thread_idx = (threadIdx.x - 128) % NumMMAThreads;
 
