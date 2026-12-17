@@ -937,11 +937,13 @@ public:
                 mainloop_pipe_producer_state,
                 (is_fused_auxiliary_k_load || load_sub_m_idx == 0) ? load_inputs :
                   ((load_sub_m_idx == 1) ? load_inputs2 : load_inputs3),
-                blk_coord,
+                blk_coord, load_sub_m_idx,
                 load_k_tile_iter, k_tile_count,
                 lane_idx,
                 block_rank_in_cluster,
-                shared_storage.tensors.mainloop
+                shared_storage.tensors.mainloop,
+                all_presumld_inputs,
+                shared_storage.tensors.presum_tensors
               );
               mainloop_pipe_producer_state.advance(k_tile_count);
             }

@@ -31,6 +31,8 @@
 
 #pragma once
 
+#include <cfloat>
+
 #include "cutlass/cutlass.h"
 #include "cutlass/gemm/dispatch_policy.hpp"
 #include "cutlass/gemm/collective/collective_strassen_mma_decl.hpp"
@@ -180,8 +182,8 @@ struct CollectiveStrassenMma<
                                        cute::is_same_v<SubMatLayoutB, cutlass::layout::StrassenLayout>;
 
   static constexpr int PresumStoreWarpSize = PresumComputeThreads/4;
-  static const int kPresumThreads = PresumComputeThreads/4 * (size<0>(PresumTileShapeA{})/8);//TODO: Pass this from StrassenGemmKernel
-  using PresumStoreVecType = Array<ElementA, (size<0>(PresumTileShapeA{}) * size<1>(PresumTileShapeA{}))/kPresumThreads>;
+  using PresumStoreVecType = Array<ElementA, 16/sizeof(ElementA)>;
+  static const int kPresumThreads = (size<0>(PresumTileShapeA{}) * size<1>(PresumTileShapeA{}))/PresumStoreVecType::kElements;
   using PresumGlobalIteratorA = PresumDetail::GlobalIterator<ElementA, kPresumThreads,  
                                                              PresumShape, PresumStoreVecType, false, true, false>;
   using PresumGlobalIteratorB = PresumDetail::GlobalIterator<ElementB, kPresumThreads, 
@@ -329,6 +331,9 @@ struct CollectiveStrassenMma<
   static const size_t PresumSingleStageSize = is_fused ? MAX(PresumSingleStageSizeA, PresumSingleStageSizeB) : // && StrassenMiGroup::AllPresums::computeAnyAPresum() && StrassenMiGroup::AllPresums::computeAnyBPresum()
                                                   (StrassenMiGroup::hasM0() ? PresumSingleStageSizeA : PresumSingleStageSizeB);
   static const size_t PresumSmemSize = PresumSingleStageSize*PresumStages;
+  static constexpr int PresumScaleRowsA = size<0>(PresumTileShapeA{});
+  static constexpr int PresumScaleColsA = cute::ceil_div(size<1>(PresumTileShapeA{}), ScaleGranularityK);
+  static constexpr int PresumScaleStageSizeA = PresumScaleRowsA * PresumScaleColsA;
   static const uint PresumWriteStages = 1;
   static const size_t PresumOutSmemSize = 1;//size<0>(PresumTileShapeA{})*size<1>(PresumTileShapeA{}) * PresumWriteStages;
 
@@ -348,6 +353,7 @@ struct CollectiveStrassenMma<
     cute::array_aligned<typename TiledMma::ValTypeA, PresumSmemSize> smem_A1;
     cute::array_aligned<typename TiledMma::ValTypeA, PresumSmemSize> smem_A2;
     cute::array_aligned<typename TiledMma::ValTypeA, PresumSmemSize> smem_A3;
+    cute::array_aligned<AlignedArray<ElementBlockScale, 4>, PresumScaleStageSizeA * PresumStages> smem_scaleA;
     // cute::array_aligned<typename TiledMma::ValTypeA, PresumOutSmemSize> smem_out_A0;
     // cute::array_aligned<typename TiledMma::ValTypeA, PresumOutSmemSize> smem_out_A1;
     // cute::array_aligned<typename TiledMma::ValTypeA, PresumOutSmemSize> smem_out_A2;
@@ -381,6 +387,10 @@ struct CollectiveStrassenMma<
   static const bool IsFusedM2M3M6 = StrassenMiGroup::hasM2() && StrassenMiGroup::hasM3() && StrassenMiGroup::hasM6();
 
   using AllPresums = typename StrassenMiGroup::AllPresums;
+  static constexpr bool ComputeAllAPresums = AllPresums::doesComputeA(MmaStrassen::APresums::A02) &&
+                                            AllPresums::doesComputeA(MmaStrassen::APresums::S1) &&
+                                            AllPresums::doesComputeA(MmaStrassen::APresums::S2) &&
+                                            AllPresums::doesComputeA(MmaStrassen::APresums::A1S2);
   using TensorStorage = typename SharedStorage::TensorStorage;
   using StageStorage = typename SharedStorage::StageStorage;
   static_assert(sizeof(StageStorage) % sizeof(typename TiledMma::ValTypeA) == 0);
@@ -1247,6 +1257,14 @@ struct CollectiveStrassenMma<
     Tensor gB10_nkl = make_tensor(B10_data, mB_nkl.layout());
     Tensor gB11_nkl = make_tensor(B11_data, mB_nkl.layout());
 
+    auto const& layout_sfa = mainloop_params.layout_SFA;
+    auto ptr_sfa = make_gmem_ptr(mainloop_params.ptr_SFA);
+    auto half_layout_sfa = make_layout(shape(ScaleConfig::tile_atom_to_shape_SFA(half_problem_shape_MNKL)), stride(layout_sfa));
+    Tensor gSFA00_mkl = make_tensor(ptr_sfa, half_layout_sfa);
+    Tensor gSFA01_mkl = make_tensor(ptr_sfa + layout_sfa(make_coord(0,halfK,0)), half_layout_sfa);
+    Tensor gSFA10_mkl = make_tensor(ptr_sfa + layout_sfa(make_coord(halfM,0,0)), half_layout_sfa);
+    Tensor gSFA11_mkl = make_tensor(ptr_sfa + layout_sfa(make_coord(halfM,halfK,0)), half_layout_sfa);
+
     // Tensor gPresumA02 = local_tile(presum_A02, TileShape{}, make_coord(_,_,_), Step<_1, X,_1>{});        // (BLK_M,BLK_K,m,k,l)
     // Tensor gPresumS1  = local_tile(presum_S1,  TileShape{}, make_coord(_,_,_), Step<_1, X,_1>{});
     // Tensor gPresumS2  = local_tile(presum_S2,  TileShape{}, make_coord(_,_,_), Step<_1, X,_1>{});
@@ -1258,7 +1276,8 @@ struct CollectiveStrassenMma<
     // Tensor gPresumS3B2 = local_tile(presum_S3B2, TileShape{}, make_coord(_,_,_), Step< X,_1,_1>{});
     
     return cute::make_tuple(gA00_mkl, gA01_mkl, gA10_mkl, gA11_mkl,
-                            gB00_nkl, gB01_nkl, gB10_nkl, gB11_nkl);
+                            gB00_nkl, gB01_nkl, gB10_nkl, gB11_nkl,
+                            gSFA00_mkl, gSFA01_mkl, gSFA10_mkl, gSFA11_mkl);
                             // gPresumA02, gPresumS1, gPresumS2, gPresumA1S2,
                             // gPresumB31, gPresumB10, gPresumS3, gPresumS3B2
                           // );
@@ -1300,6 +1319,17 @@ struct CollectiveStrassenMma<
     // auto presum_S3B2 = make_tensor(presum_S3B2_ptr, presum_mB_nkl.layout());
 
     return cute::make_tuple(gPresumA02, gPresumS1, gPresumS2, gPresumA1S2);
+  }
+
+  CUTLASS_DEVICE static auto
+  presum_a_tile_coord(Params const& mainloop_params, int m_coord, int n_coord, uint presum_iter) {
+    uint scaled_n = n_coord << mainloop_params.get_presum_tile_log_multiplier_a();
+    uint divider = mainloop_params.get_presum_tile_log_divider_a();
+    uint iterations = (kPresumComputeIterationsA << mainloop_params.get_presum_tile_log_multiplier_a()) >> divider;
+    uint presum_row = m_coord * kPresumComputeIterationsA + (scaled_n % (1u << divider)) * iterations +
+                      presum_iter % kPresumComputeIterationsA;
+    uint presum_col = (scaled_n >> divider) + presum_iter / kPresumComputeIterationsA;
+    return make_coord(presum_row, presum_col, 0);
   }
 
   /// Perform a collective-scoped matrix multiply-accumulate
@@ -1519,16 +1549,11 @@ struct CollectiveStrassenMma<
     auto issue_presum_loads = [&] (int presum_load_iter, int presum_write_stage, BarrierType* presum_tma_barrier) {
       if (sub_m_idx == 0 && validTB_A && StrassenMiGroup::hasM0() &&
           StrassenMiGroup::AllPresums::computeAnyAPresum() && presum_load_iter < presumComputeIterationsA) {
-        uint RR = kPresumComputeIterationsA;
-        uint RR2 = presumComputeIterationsA;
-        uint presum_tile = presum_load_iter/kPresumComputeIterationsA;
-        uint presum_tile_k_iter = presum_load_iter - presum_tile*kPresumComputeIterationsA;
-        uint presum_row = m_coord*RR + n_coord_div*RR2 + presum_tile_k_iter;
-        uint presum_col = presum_tile + new_n_coord;
-        Tensor gA0_tile = local_tile(gA0, PresumTileShapeA{}, make_coord(presum_row, presum_col, 0));
-        Tensor gA1_tile = local_tile(gA1, PresumTileShapeA{}, make_coord(presum_row, presum_col, 0));
-        Tensor gA2_tile = local_tile(gA2, PresumTileShapeA{}, make_coord(presum_row, presum_col, 0));
-        Tensor gA3_tile = local_tile(gA3, PresumTileShapeA{}, make_coord(presum_row, presum_col, 0));
+        auto presum_coord = presum_a_tile_coord(mainloop_params, m_coord, n_coord, presum_load_iter);
+        Tensor gA0_tile = local_tile(gA0, PresumTileShapeA{}, presum_coord);
+        Tensor gA1_tile = local_tile(gA1, PresumTileShapeA{}, presum_coord);
+        Tensor gA2_tile = local_tile(gA2, PresumTileShapeA{}, presum_coord);
+        Tensor gA3_tile = local_tile(gA3, PresumTileShapeA{}, presum_coord);
 
         Tensor tAgA0 = block_tma_presum_ld_a.partition_S(gA0_tile);
         Tensor tAgA1 = block_tma_presum_ld_a.partition_S(gA1_tile);
@@ -1679,9 +1704,35 @@ struct CollectiveStrassenMma<
     if (lane_predicate && ComputesPresum) cute::tma_store_wait<0>();
   }
 
+  CUTLASS_DEVICE static void
+  store_presum_scales_a(Params const& params, PresumTensorStorage const& storage, int stage, int lane,
+                        int base_row, int base_col, int halfM, int halfK) {
+    if constexpr (StrassenMiGroup::hasM0() && AllPresums::computeAnyAPresum()) {
+      auto layout = ScaleConfig::tile_atom_to_shape_SFA(make_shape(4*halfM, 1, halfK, 1));
+      CUTLASS_PRAGMA_UNROLL
+      for (int offset = lane; offset < 4 * PresumScaleStageSizeA; offset += 32) {
+        int slot = offset / PresumScaleStageSizeA;
+        int scale_idx = offset % PresumScaleStageSizeA;
+        int row = base_row + scale_idx % PresumScaleRowsA;
+        int column = base_col + (scale_idx / PresumScaleRowsA) * ScaleGranularityK;
+        int index = slot;
+        if constexpr (!ComputeAllAPresums) {
+          auto presum = static_cast<MmaStrassen::APresums>(MmaStrassen::APresums::APresumStart + slot);
+          if (!AllPresums::doesComputeA(presum)) continue;
+          index = AllPresums::indexAPresum(presum);
+        }
+        if (row < halfM && column < halfK) {
+          int src = stage * PresumScaleStageSizeA + scale_idx;
+          params.ptr_presum_scale_A[layout(make_coord(index * halfM + row, column, 0))] = storage.smem_scaleA[src][slot];
+        }
+      }
+    }
+  }
+
   template <
     class TensorA, class TensorB,
     class TensorScaleA, class TensorScaleB,
+    class PresumLDInputs,
     class KTileIterator, class BlockCoord
   >
   CUTLASS_DEVICE void
@@ -1690,11 +1741,13 @@ struct CollectiveStrassenMma<
       MainloopPipeline pipeline,
       PipelineState smem_pipe_write,
       cute::tuple<TensorA, TensorB, TensorScaleA, TensorScaleB> const& load_inputs,
-      BlockCoord const& blk_coord,
+      BlockCoord const& blk_coord, int sub_m_idx,
       KTileIterator k_tile_iter, int k_tile_count,
       int thread_idx,
       uint32_t block_rank_in_cluster,
-      TensorStorage& shared_tensors) {
+      TensorStorage& shared_tensors,
+      PresumLDInputs const& all_presumld_inputs,
+      PresumTensorStorage& shared_presum_tensors) {
     // Block scaling: load_scale has scaling tensors in global memory which are not tiled
     Tensor sSFA = make_tensor(cute::make_smem_ptr(shared_tensors.stages[0].smem_SFA.data()), InterleavedSmemLayoutSFA{}); // (ScaleMsPerTile,k)
     Tensor sSFB = make_tensor(cute::make_smem_ptr(shared_tensors.stages[0].smem_SFB.data()), InterleavedSmemLayoutSFB{}); // (ScaleNsPerTile,k)
@@ -1737,6 +1790,9 @@ struct CollectiveStrassenMma<
 
     auto SFA_shape = shape(mSFA_mkl);
     auto SFB_shape = shape(mSFB_nkl);
+    auto gSFA00_mkl = get<8>(all_presumld_inputs);
+    const uint presumComputeIterationsA = (kPresumComputeIterationsA << mainloop_params.get_presum_tile_log_multiplier_a()) >> mainloop_params.get_presum_tile_log_divider_a();
+    uint presum_iter = 0;
 
     // Mainloop
     CUTLASS_PRAGMA_NO_UNROLL
@@ -1768,6 +1824,34 @@ struct CollectiveStrassenMma<
       if constexpr (!IsTmaLoadSFB) {
         copy_if(scale_copy_b, tSFBpSFB, filter_zeros(tSFBgSFB_k(_,_,_,*k_tile_iter)), filter_zeros(tSFBsSFB(_,_,_,write_stage)));
       }
+      if constexpr (StrassenMiGroup::hasM0() && AllPresums::computeAnyAPresum()) {
+        if (sub_m_idx == 0 && presum_iter >= PresumStages && presum_iter - PresumStages < presumComputeIterationsA) {
+          auto coord = presum_a_tile_coord(mainloop_params, m_coord, n_coord, presum_iter - PresumStages);
+          store_presum_scales_a(mainloop_params, shared_presum_tensors, write_stage, thread_idx,
+                                get<0>(coord) * PresumScaleRowsA, get<1>(coord) * size<1>(PresumTileShapeA{}),
+                                size<0>(gSFA00_mkl), size<1>(gSFA00_mkl));
+          __syncwarp();
+        }
+        if (sub_m_idx == 0 && presum_iter < presumComputeIterationsA) {
+          auto presum_coord = presum_a_tile_coord(mainloop_params, m_coord, n_coord, presum_iter);
+          CUTLASS_PRAGMA_UNROLL
+          for (int lane = thread_idx; lane < 4 * PresumScaleStageSizeA; lane += 32) {
+            int scale_idx = lane / 4;
+            int quadrant = lane % 4;
+            int row = get<0>(presum_coord) * PresumScaleRowsA + scale_idx % PresumScaleRowsA;
+            int column = get<1>(presum_coord) * size<1>(PresumTileShapeA{}) + (scale_idx / PresumScaleRowsA) * ScaleGranularityK;
+            if (row < size<0>(gSFA00_mkl) && column < size<1>(gSFA00_mkl)) {
+              int dst = write_stage * PresumScaleStageSizeA + scale_idx;
+              int input_row = row + (quadrant / 2) * size<0>(gSFA00_mkl);
+              int input_col = column + (quadrant % 2) * size<1>(gSFA00_mkl);
+              auto src = mainloop_params.layout_SFA(make_coord(input_row, input_col, l_coord));
+              using ScaleCopy = SM80_CP_ASYNC_CACHEALWAYS<ElementBlockScale>;
+              ScaleCopy::copy(mainloop_params.ptr_SFA[src], shared_presum_tensors.smem_scaleA[dst][quadrant]);
+            }
+          }
+        }
+        ++presum_iter;
+      }
       if constexpr (!IsTmaLoadSFA || !IsTmaLoadSFB) {
         pipeline.producer_commit(smem_pipe_write, cutlass::arch::cpasync_barrier_arrive_noinc);
       }
@@ -1798,68 +1882,106 @@ struct CollectiveStrassenMma<
     }
   }
 
-  template<class PresumOutputs>
   CUTLASS_DEVICE void
-  presum_compute_store(int presumComputeIterationsA, int thread_idx, uint presum_read_stage, uint presum_write_stage, int presumIter, uint m_coord, uint n_coord, int sub_m_idx,
-                       PresumGlobalIteratorA& iter_PresumA_M,
-                       PresumTensorStorage& shared_presum_tensors,
-                       PresumOutputs& all_presum_outputs, Params const& mainloop_params) {
-    // uint thread_idx = threadIdx.x - 128;
-    const bool condition = StrassenMiGroup::hasM0() && StrassenMiGroup::AllPresums::computeAnyAPresum() &&
-        presumIter < presumComputeIterationsA*1;
-    PresumVecTypeA a0; a0.clear();
-    PresumVecTypeA a1; a1.clear();
-    PresumVecTypeA a2; a2.clear();
-    PresumVecTypeA a3; a3.clear();
-
-    auto smem_a0_ptr = shared_presum_tensors.smem_A0.data();
-
-    if (condition and thread_idx < PresumComputeThreads) {
-      //This code above mac_loop_iter gives some improvement.
-      //Changes done after commit: 853df006e0f2bfad3313460b2fcfdabb15d31067
-      smem_a0_ptr = shared_presum_tensors.smem_A0.data() + 0*PresumSingleStageSize + presum_read_stage*4*PresumSingleStageSize + thread_idx * sizeof(PresumVecTypeA)/sizeof(ElementA);
-      auto smem_a1_ptr = smem_a0_ptr + 1*PresumSingleStageSize;
-      auto smem_a2_ptr = smem_a0_ptr + 2*PresumSingleStageSize;
-      auto smem_a3_ptr = smem_a0_ptr + 3*PresumSingleStageSize;
-
-      a0 = *(PresumVecTypeA*)smem_a0_ptr;
-      a1 = *(PresumVecTypeA*)smem_a1_ptr;
-      a2 = *(PresumVecTypeA*)smem_a2_ptr;
-      a3 = *(PresumVecTypeA*)smem_a3_ptr;
-    }
-
-    // if (condition) //This barrier is not needed
-      // asm volatile("bar.cta.sync %0, %1;" : : "r"(4), "r"(NumMMAThreads));
-
-    if (condition and thread_idx < PresumComputeThreads) {
+  presum_compute_store(int presumComputeIterationsA, int thread_idx, uint presum_read_stage, int presumIter,
+                       PresumTensorStorage& shared_presum_tensors) {
+    if constexpr (StrassenMiGroup::hasM0() && AllPresums::computeAnyAPresum()) {
+      if (presumIter >= presumComputeIterationsA || thread_idx >= PresumComputeThreads) return;
+      auto smem_a0_ptr = shared_presum_tensors.smem_A0.data() + presum_read_stage*4*PresumSingleStageSize + thread_idx * PresumVecTypeA::kElements;
       PresumIOToComputeTypeA presum_io_to_compute_type;
       PresumComputeToIOTypeA presum_compute_to_io_type;
-
-      auto s1   = presum_io_to_compute_type(a2) + presum_io_to_compute_type(a3);
-      auto s2   = s1 - presum_io_to_compute_type(a0);
-      auto a02  = presum_io_to_compute_type(a0) - presum_io_to_compute_type(a2);
-      auto a1s2 = presum_io_to_compute_type(a1) - s2;
-
-      if (true) {
-        auto smem_a02_ptr = smem_a0_ptr;
-        // presum_read_stage*size<0>(PresumTileShapeA{})*size<1>(PresumTileShapeA{}) ;
-        auto smem_s1_ptr = smem_a0_ptr + 1 * PresumSingleStageSize;
-        auto smem_s2_ptr = smem_a0_ptr + 2 * PresumSingleStageSize;
-        auto smem_a1s2_ptr = smem_a0_ptr + 3 * PresumSingleStageSize;
-
-        *(PresumVecTypeA*)smem_a02_ptr = presum_compute_to_io_type(a02);
-        *(PresumVecTypeA*)smem_s1_ptr = presum_compute_to_io_type(s1);
-        *(PresumVecTypeA*)smem_s2_ptr = presum_compute_to_io_type(s2);
-        *(PresumVecTypeA*)smem_a1s2_ptr = presum_compute_to_io_type(a1s2);
-
-        if (NumMMAThreads == 256) {
-          //Only needed in cooperative and not in pingpong?
-          // cutlass::arch::fence_view_async_shared();
-          // asm volatile("bar.cta.sync %0, %1;" : : "r"(4), "r"(NumMMAThreads));
+      
+      constexpr int ScaleThreads = ScaleGranularityK / PresumVecTypeA::kElements;
+      static_assert(ScaleGranularityM == 1 && size<1>(PresumTileShapeA{}) % ScaleGranularityK == 0);
+      static_assert(ScaleGranularityK % PresumVecTypeA::kElements == 0);
+      static_assert(ScaleThreads > 0 && ScaleThreads <= 32 && (ScaleThreads & (ScaleThreads - 1)) == 0);
+      static_assert(cute::is_same_v<ElementA, cutlass::float_e4m3_t> || cute::is_same_v<ElementA, cutlass::float_e5m2_t>);
+      constexpr ElementBlockScale fp8_max = cute::is_same_v<ElementA, cutlass::float_e4m3_t> ? 448.0f : 57344.0f;
+      constexpr ElementBlockScale inv_fp8_max = 1.0f / fp8_max;
+      int row = thread_idx / ScaleThreads / PresumScaleColsA;
+      int scale_col = thread_idx / ScaleThreads % PresumScaleColsA;
+      int scale_idx = presum_read_stage * PresumScaleStageSizeA + row + scale_col * PresumScaleRowsA;
+      auto scale_a = [&] (PresumVecTypeA const& input, ElementBlockScale scale) {
+        auto values = presum_io_to_compute_type(input);
+        CUTLASS_PRAGMA_UNROLL
+        for (int idx = 0; idx < PresumVecTypeA::kElements; ++idx) {
+          values[idx] *= scale;
         }
+        return values;
+      };
 
-        // iter_PresumA_M.inc();
+      auto reduce_max_abs = [&] (auto const& values) {
+        ElementBlockScale max_abs = FLT_MIN * fp8_max;
+        CUTLASS_PRAGMA_UNROLL
+        for (int idx = 0; idx < PresumVecTypeA::kElements; ++idx) {
+          max_abs = fmaxf(max_abs, fabsf(values[idx]));
+        }
+        if constexpr (ScaleThreads == 32) {
+          max_abs = __uint_as_float(__reduce_max_sync(0xffffffff, __float_as_uint(max_abs)));
+        } else {
+          CUTLASS_PRAGMA_UNROLL
+          for (int delta = ScaleThreads / 2; delta > 0; delta /= 2) {
+            max_abs = fmaxf(max_abs, __shfl_xor_sync(0xffffffff, max_abs, delta, ScaleThreads));
+          }
+        }
+        return max_abs;
+      };
+      unsigned scale_lane = thread_idx % ScaleThreads;
+      auto compute_scale = [&] (ElementBlockScale max_abs, int index, bool owner) {
+        ElementBlockScale inv_scale = 2;
+        if (owner) {
+          ElementBlockScale scale = __fmul_rn(max_abs, inv_fp8_max);
+          asm volatile("rcp.approx.ftz.f32 %0, %1;" : "=f"(inv_scale) : "f"(scale));
+          shared_presum_tensors.smem_scaleA[scale_idx][index] = scale;
+        }
+        return inv_scale;
+      };
+      auto normalize = [&] (auto& values, ElementBlockScale reciprocal, int owner_lane) {
+        auto inv_scale = __shfl_sync(0xffffffff, reciprocal, owner_lane, ScaleThreads);
+        CUTLASS_PRAGMA_UNROLL
+        for (int idx = 0; idx < PresumVecTypeA::kElements; ++idx) {
+          values[idx] = __fmul_rn(values[idx], inv_scale);
+        }
+      };
+      auto fragment = [&](int index) -> PresumVecTypeA& {
+        return *reinterpret_cast<PresumVecTypeA*>(smem_a0_ptr + index * PresumSingleStageSize);
+      };
+      auto scales = shared_presum_tensors.smem_scaleA[scale_idx];
+
+      auto scaled_a0 = scale_a(fragment(0), scales[0]);
+      auto scaled_a1 = scale_a(fragment(1), scales[1]);
+      auto scaled_a2 = scale_a(fragment(2), scales[2]);
+      auto scaled_a3 = scale_a(fragment(3), scales[3]);
+      auto s1 = scaled_a2 + scaled_a3;
+      auto s2 = s1 - scaled_a0;
+      auto a02 = scaled_a0 - scaled_a2;
+      auto a1s2 = scaled_a1 - s2;
+      if constexpr (ScaleThreads >= 16 && ComputeAllAPresums) {
+        auto max_a02 = reduce_max_abs(a02);
+        auto max_s1 = reduce_max_abs(s1);
+        auto max_s2 = reduce_max_abs(s2);
+        auto max_a1s2 = reduce_max_abs(a1s2);
+        int index = scale_lane / 4;
+        auto max_abs = (index & 2) ? ((index & 1) ? max_a1s2 : max_s2) : ((index & 1) ? max_s1 : max_a02);
+        auto reciprocal = compute_scale(max_abs, index, scale_lane < 16 && scale_lane % 4 == 0);
+        normalize(a02, reciprocal, 0);
+        normalize(s1, reciprocal, 4);
+        normalize(s2, reciprocal, 8);
+        normalize(a1s2, reciprocal, 12);
+      } else {
+        auto quantize = [&] (auto& values, MmaStrassen::APresums presum) {
+          int index = presum - MmaStrassen::APresums::APresumStart;
+          normalize(values, compute_scale(reduce_max_abs(values), index, scale_lane == 0), 0);
+        };
+        quantize(a02, MmaStrassen::APresums::A02);
+        quantize(s1, MmaStrassen::APresums::S1);
+        quantize(s2, MmaStrassen::APresums::S2);
+        quantize(a1s2, MmaStrassen::APresums::A1S2);
       }
+      fragment(0) = presum_compute_to_io_type(a02);
+      fragment(1) = presum_compute_to_io_type(s1);
+      fragment(2) = presum_compute_to_io_type(s2);
+      fragment(3) = presum_compute_to_io_type(a1s2);
     }
   }
 
@@ -1869,7 +1991,6 @@ struct CollectiveStrassenMma<
                        PresumGlobalIteratorB iter_PresumB_M,
                        PresumTensorStorage& shared_presum_tensors,
                        PresumOutputs& all_presum_outputs, Params const& mainloop_params) {
-    return;
     if (((StrassenMiGroup::hasM1() && !is_fused) || is_fused) &&
         StrassenMiGroup::AllPresums::computeAnyBPresum() &&
         presumIter < presumComputeIterationsB*1) {
@@ -1936,9 +2057,24 @@ struct CollectiveStrassenMma<
                        PresumTensorStorage& shared_presum_tensors,
                        PresumOutputs& all_presum_outputs, Params const& mainloop_params,
                        PresumStoreVecType& e2) {
-    if (StrassenMiGroup::hasM0() && StrassenMiGroup::AllPresums::computeAnyAPresum() && last_presum_iters &&
-       presumIter < presumComputeIterationsA) {
-      asm volatile("bar.cta.sync %0, %1;" : : "r"(4), "r"(NumMMAThreads) : "memory");
+    if (StrassenMiGroup::hasM0() && StrassenMiGroup::AllPresums::computeAnyAPresum() &&
+       presumIter < presumComputeIterationsA && last_presum_iters) {
+      // if constexpr (NumMMAThreads == NumThreadsPerWarpGroup) {
+        // cutlass::arch::NamedBarrier::sync(NumThreadsPerWarpGroup, cutlass::canonical_warp_group_idx());
+        // if (!last_presum_iters) return;
+      // } else {
+        // if (!last_presum_iters) {
+          // cutlass::arch::NamedBarrier::sync(NumThreadsPerWarpGroup, thread_idx / NumThreadsPerWarpGroup);
+          // return;
+        // }
+        asm volatile("bar.cta.sync %0, %1;" : : "r"(4), "r"(NumMMAThreads) : "memory");
+      // }
+      if (thread_idx < 32) {
+        store_presum_scales_a(mainloop_params, shared_presum_tensors, presum_write_stage, thread_idx,
+                              iter_PresumA_M.tb_offset.row() + (presumIter % kPresumComputeIterationsA) * PresumScaleRowsA,
+                              iter_PresumA_M.tb_offset.column() + (presumIter / kPresumComputeIterationsA) * size<1>(PresumTileShapeA{}),
+                              iter_PresumA_M.extent.row(), iter_PresumA_M.extent.column());
+      }
       if (thread_idx < PresumComputeThreads) {
           int presum_tile = presumIter/kPresumComputeIterationsA;
           presumIter = presumIter - presum_tile*kPresumComputeIterationsA;
@@ -2308,9 +2444,7 @@ struct CollectiveStrassenMma<
         warpgroup_commit_batch();
         if (m_split == 0) {
           if ((StrassenMiGroup::hasM0() && !is_fused) || (is_fused && sub_m_idx == 0)) {
-            presum_compute_store(presumComputeIterationsA, thread_idx, read_stage, 0, presum_iter,
-                                m_coord, n_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_a()),
-                                sub_m_idx, iter_PresumA_M, shared_presum_tensors, presum_outputs, mainloop_params);
+            presum_compute_store(presumComputeIterationsA, thread_idx, read_stage, presum_iter, shared_presum_tensors);
             bool last_presum_iters = require_presum_stores_in_last_iters && k_tile_count <= PresumStages;
             presum_compute_store2(presumComputeIterationsA, thread_idx, read_stage, last_presum_iters, presum_iter,
                                   m_coord, n_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_a()),
@@ -2387,23 +2521,6 @@ struct CollectiveStrassenMma<
 
       int read_stage = smem_pipe_read.index();
 
-      if ((StrassenMiGroup::hasM0() && !is_fused) || (is_fused && sub_m_idx == 0)) {
-        presum_compute_store(presumComputeIterationsA, thread_idx, read_stage, 0, presum_iter,
-                             m_coord, n_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_a()),
-                             sub_m_idx, iter_PresumA_M, shared_presum_tensors, presum_outputs, mainloop_params);
-        bool last_presum_iters = require_presum_stores_in_last_iters && k_tile_count <= PresumStages;
-        presum_compute_store2(presumComputeIterationsA, thread_idx, read_stage, last_presum_iters, presum_iter,
-                              m_coord, n_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_a()),
-                              iter_PresumA_M, shared_presum_tensors, presum_outputs, mainloop_params, e2);
-      } else if ((StrassenMiGroup::hasM1() && !is_fused) || (is_fused && sub_m_idx == 1)) {
-        bool last_presum_iters = require_presum_stores_in_last_iters && k_tile_count < PresumStages &&
-                                 presum_iter < presumComputeIterationsB + PresumStages;
-        presum_compute_store_b(presumComputeIterationsB, thread_idx, read_stage, 0, presum_iter,
-                               m_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_b()),
-                               n_coord, sub_m_idx, iter_PresumB_M, shared_presum_tensors, presum_outputs, mainloop_params);
-        presum_compute_store2_b(presumComputeIterationsB, thread_idx, prev_read_stage, last_presum_iters, presum_iter,
-                                m_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_b()), n_coord, iter_PresumB_M, shared_presum_tensors, presum_outputs, mainloop_params, e2);
-      }
       prev_read_stage = read_stage;
 
       // Load per block scale values from shared memory to registers (at most twice per block along M and/or N)

@@ -1063,28 +1063,42 @@ public:
           // unflushed global memory prior to this instruction
           cutlass::arch::wait_on_dependent_grids();
           while (work_tile_info.is_valid()) {
-            // Compute m_coord, n_coord, l_coord with the post-tiled m-shape and n-shape
-            auto m_coord = idx2crd(work_tile_info.M_idx, shape<2>(gA_mkl));
-            auto n_coord = idx2crd(work_tile_info.N_idx, shape<2>(gB_nkl));
-            auto l_coord = idx2crd(work_tile_info.L_idx, shape<4>(gB_nkl));
-            auto blk_coord = make_coord(m_coord, n_coord, _, l_coord);
+            auto load_auxiliary_tile = [&] (decltype(work_tile_info) load_work_tile_info, int load_sub_m_idx) {
+              auto m_coord = idx2crd(load_work_tile_info.M_idx, shape<2>(gA_mkl));
+              auto n_coord = idx2crd(load_work_tile_info.N_idx, shape<2>(gB_nkl));
+              auto l_coord = idx2crd(load_work_tile_info.L_idx, shape<4>(gB_nkl));
+              auto blk_coord = make_coord(m_coord, n_coord, _, l_coord);
+              auto k_tile_iter = cute::make_coord_iterator(shape<3>(gA_mkl));
+              collective_mainloop.load_auxiliary(
+                params.mainloop,
+                mainloop_pipeline,
+                mainloop_pipe_producer_state,
+                load_sub_m_idx == 0 ? load_inputs : ((load_sub_m_idx == 1) ? load_inputs2 : load_inputs3),
+                blk_coord, load_sub_m_idx,
+                k_tile_iter, k_tile_count,
+                lane_idx,
+                block_rank_in_cluster,
+                shared_storage.tensors.mainloop,
+                all_presumld_inputs,
+                shared_storage.tensors.extra_storage.presum_tensors
+              );
+              mainloop_pipe_producer_state.advance(k_tile_count);
+            };
 
-            auto k_tile_iter = cute::make_coord_iterator(shape<3>(gA_mkl));
-            collective_mainloop.load_auxiliary(
-              params.mainloop,
-              mainloop_pipeline,
-              mainloop_pipe_producer_state,
-              load_inputs,
-              blk_coord,
-              k_tile_iter, k_tile_count,
-              lane_idx,
-              block_rank_in_cluster,
-              shared_storage.tensors.mainloop
-            );
-            // Update starting pipeline state for the next tile
-            mainloop_pipe_producer_state.advance(k_tile_count);
-
-            scheduler.advance_to_next_work();
+            if constexpr (StrassenMiGroup::numMs() > 1) {
+              auto next_scheduler = scheduler;
+              next_scheduler.advance_to_next_work();
+              auto next_work_tile_info = next_scheduler.get_current_work();
+              for (int load_sub_m_idx = 0; load_sub_m_idx < StrassenMiGroup::numMs(); ++load_sub_m_idx) {
+                load_auxiliary_tile(work_tile_info, load_sub_m_idx);
+                if (next_work_tile_info.is_valid()) {
+                  load_auxiliary_tile(next_work_tile_info, load_sub_m_idx);
+                }
+              }
+            } else {
+              load_auxiliary_tile(work_tile_info, 0);
+            }
+            scheduler.advance_to_next_work(StrassenMiGroup::numMs() > 1 ? NumMmaWarpGroups : 1);
             work_tile_info = scheduler.get_current_work();
           } // Scheduler work fetch loop
 

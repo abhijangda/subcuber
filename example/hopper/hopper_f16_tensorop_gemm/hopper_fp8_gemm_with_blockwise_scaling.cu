@@ -122,7 +122,7 @@ using EpilogueSchedule    = cutlass::epilogue::TmaWarpSpecialized;
 
 #elif defined(COOPERATIVE)
 using TileShape           = Shape<_256,_128,_128>;                           // Threadblock-level tile size
-using ClusterShape        = Shape<_2,_1,_1>;                                // Shape of the threadblocks in a cluster
+using ClusterShape        = Shape<_1,_2,_1>;                                // Shape of the threadblocks in a cluster
 
 using KernelSchedule      = cutlass::gemm::KernelTmaWarpSpecializedCooperativeFP8BlockScaledAccum; 
 using EpilogueSchedule    = cutlass::epilogue::TmaWarpSpecializedCooperative;

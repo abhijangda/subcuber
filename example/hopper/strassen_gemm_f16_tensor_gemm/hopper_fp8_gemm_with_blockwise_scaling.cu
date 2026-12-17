@@ -159,10 +159,10 @@ using EpilogueScheduleM2To6 = EpilogueScheduleM0;
 #elif defined(COOPERATIVE)
 using TileShapeM0           = Shape<_256,_128,_128>;                           // Threadblock-level tile size
 using TileShapeM2To6        = Shape<_256,_128,_128>;
-using ClusterShape        = Shape<_2,_1,_1>;                                // Shape of the threadblocks in a cluster
-const uint StageCountTypeM0   = cute::is_void_v<ElementC> ? 4 : 4;          // Stage count maximized based on the tile size
-const uint StageCountTypeM2M6 = cute::is_void_v<ElementC> ? 4 : 4;
-const uint StageCountTypeM4M5 = cute::is_void_v<ElementC> ? 4 : 4;
+using ClusterShape        = Shape<_1,_2,_1>;                                // Shape of the threadblocks in a cluster
+const uint StageCountTypeM0   = cute::is_void_v<ElementC> ? 3 : 4;          // Stage count maximized based on the tile size
+const uint StageCountTypeM2M6 = cute::is_void_v<ElementC> ? 3 : 4;
+const uint StageCountTypeM4M5 = cute::is_void_v<ElementC> ? 3 : 4;
 using PresumTileShapeA    = Shape<_8, _128>;
 using PresumTileShapeB    = Shape<_8, _128>;
 using KernelScheduleM2To6 = cutlass::gemm::KernelTmaWarpSpecializedCooperativeFP8BlockScaledAccum;       // Kernel to launch based on the default setting in the Collective Builder
@@ -711,7 +711,7 @@ void initialize(const Options &options) {
 
   initialize_tensor(tensor_A.host_view(), dist_A, seed + 2022, false);
   initialize_tensor(tensor_B.host_view(), dist_B, seed + 2023, false);
-  initialize_scale_tensor(blockscale_tensor_A.host_view(), dist_scaleA, seed + 2025, true);
+  initialize_scale_tensor(blockscale_tensor_A.host_view(), dist_scaleA, seed + 2025, false);
   initialize_scale_tensor(blockscale_tensor_B.host_view(), dist_scaleB, seed + 2026, false);
   if constexpr (!cute::is_void_v<ElementC>) {
     tensor_C.resize(d_coord);
@@ -837,8 +837,8 @@ void strassen_winograd_reference(const Options &options) {
         }
       }
       for (int presum_idx = 0; presum_idx < 4; ++presum_idx) {
-        float scale = 1; //max_abs[presum_idx] > 0.0f ?
-          // std::max(max_abs[presum_idx]/float(cutlass::platform::numeric_limits<ElementA>::max()), FLT_MIN) : 1.0f;
+        float scale = max_abs[presum_idx] > 0.0f ?
+          std::max(max_abs[presum_idx]/float(cutlass::platform::numeric_limits<ElementA>::max()), FLT_MIN) : 1.0f;
         presum_scale_a[presum_idx][presum_layout_sfa(make_coord(row,block*ScaleK,0))] = scale;
         for (int element_idx = 0; element_idx < ScaleK; ++element_idx) {
           auto coord = make_coord(row,block*ScaleK+element_idx,0);
