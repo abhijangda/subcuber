@@ -782,7 +782,18 @@ typename Gemm::Arguments args_from_options(const Options &options)
   return arguments;
 }
 
-void strassen_winograd_reference(const Options &options) {
+__global__ void reference_reciprocals(float* scales, size_t count) {
+  size_t idx = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+  if (idx < count) {
+    float scale = scales[idx];
+    asm("rcp.approx.ftz.f32 %0, %1;" : "=f"(scale) : "f"(scale));
+    scales[idx] = scale;
+  }
+}
+
+using PresumScalesA = std::array<std::vector<ElementBlockScale>,4>;
+
+PresumScalesA strassen_winograd_reference(const Options &options) {
   constexpr int ScaleK = Gemm::CollectiveMainloop::ScaleGranularityK;
   constexpr int ScaleN = Gemm::CollectiveMainloop::ScaleGranularityN;
   static_assert(Gemm::CollectiveMainloop::ScaleGranularityM == 1);
@@ -808,7 +819,7 @@ void strassen_winograd_reference(const Options &options) {
   auto presum_layout_a = make_layout(make_shape(halfM,halfK,1), presum_stride_a);
   auto presum_layout_b = make_layout(make_shape(halfN,halfK,1), presum_stride_b);
   std::array<std::vector<ElementB>,4> presum_b;
-  std::array<std::vector<ElementBlockScale>,4> presum_scale_a;
+  PresumScalesA presum_scale_a;
   std::array<std::vector<ElementBlockScale>,4> presum_scale_b;
   for (int presum_idx = 0; presum_idx < 4; ++presum_idx) {
     reference_presum_A[presum_idx].resize(size_t(halfM)*halfK);
@@ -817,32 +828,57 @@ void strassen_winograd_reference(const Options &options) {
     presum_scale_b[presum_idx].resize(size(filter_zeros(presum_layout_sfb)));
   }
 
+  const float fp8_max = float(cutlass::platform::numeric_limits<ElementA>::max());
+  const float inv_fp8_max = 1.0f / fp8_max;
+  auto a_presums = [&](int row, int inner) {
+    float a0 = float(A(row,inner,0));
+    float a1 = float(A(row,inner+halfK,0));
+    float a2 = float(A(row+halfM,inner,0))*SFA(row+halfM,inner,0);
+    float a3 = float(A(row+halfM,inner+halfK,0));
+    float s1 = std::fma(a3, SFA(row+halfM,inner+halfK,0), a2);
+    float s2 = std::fma(-a0, SFA(row,inner,0), s1);
+    float a02 = std::fma(a0, SFA(row,inner,0), -a2);
+    float a1s2 = std::fma(a1, SFA(row,inner+halfK,0), -s2);
+    return std::array<float,4>{s1, s2, a02, a1s2};
+  };
   #pragma omp parallel for collapse(2)
   for (int row = 0; row < halfM; ++row) {
     for (int block = 0; block < halfK/ScaleK; ++block) {
-      std::array<std::array<ElementAccumulator,ScaleK>,4> values;
       std::array<ElementAccumulator,4> max_abs{};
       for (int element_idx = 0; element_idx < ScaleK; ++element_idx) {
-        int inner = block*ScaleK + element_idx;
-        float a0 = float(A(row,inner,0))*SFA(row,inner,0);
-        float a1 = float(A(row,inner+halfK,0))*SFA(row,inner+halfK,0);
-        float a2 = float(A(row+halfM,inner,0))*SFA(row+halfM,inner,0);
-        float a3 = float(A(row+halfM,inner+halfK,0))*SFA(row+halfM,inner+halfK,0);
-        values[0][element_idx] = a2 + a3;
-        values[1][element_idx] = values[0][element_idx] - a0;
-        values[2][element_idx] = a0 - a2;
-        values[3][element_idx] = a1 - values[1][element_idx];
+        auto values = a_presums(row, block*ScaleK + element_idx);
         for (int presum_idx = 0; presum_idx < 4; ++presum_idx) {
-          max_abs[presum_idx] = std::max(max_abs[presum_idx], std::fabs(values[presum_idx][element_idx]));
+          max_abs[presum_idx] = std::max(max_abs[presum_idx], std::fabs(values[presum_idx]));
         }
       }
       for (int presum_idx = 0; presum_idx < 4; ++presum_idx) {
-        float scale = max_abs[presum_idx] > 0.0f ?
-          std::max(max_abs[presum_idx]/float(cutlass::platform::numeric_limits<ElementA>::max()), FLT_MIN) : 1.0f;
+        float scale = std::max<float>(max_abs[presum_idx], FLT_MIN * fp8_max) * inv_fp8_max;
         presum_scale_a[presum_idx][presum_layout_sfa(make_coord(row,block*ScaleK,0))] = scale;
-        for (int element_idx = 0; element_idx < ScaleK; ++element_idx) {
-          auto coord = make_coord(row,block*ScaleK+element_idx,0);
-          reference_presum_A[presum_idx][presum_layout_a(coord)] = ElementA(values[presum_idx][element_idx]/scale);
+      }
+    }
+  }
+
+  auto inverse_scales = presum_scale_a;
+  {
+    size_t count = inverse_scales[0].size();
+    cutlass::device_memory::allocation<float> device_scales(count);
+    for (auto& scales : inverse_scales) {
+      CUDA_CHECK(cudaMemcpy(device_scales.get(), scales.data(), count*sizeof(float), cudaMemcpyHostToDevice));
+      reference_reciprocals<<<(count + 255)/256, 256>>>(device_scales.get(), count);
+      CUDA_CHECK(cudaGetLastError());
+      CUDA_CHECK(cudaMemcpy(scales.data(), device_scales.get(), count*sizeof(float), cudaMemcpyDeviceToHost));
+    }
+  }
+  #pragma omp parallel for collapse(2)
+  for (int row = 0; row < halfM; ++row) {
+    for (int block = 0; block < halfK/ScaleK; ++block) {
+      auto scale_idx = presum_layout_sfa(make_coord(row,block*ScaleK,0));
+      for (int element_idx = 0; element_idx < ScaleK; ++element_idx) {
+        int inner = block*ScaleK + element_idx;
+        auto values = a_presums(row, inner);
+        auto dst = presum_layout_a(make_coord(row,inner,0));
+        for (int presum_idx = 0; presum_idx < 4; ++presum_idx) {
+          reference_presum_A[presum_idx][dst] = ElementA(values[presum_idx] * inverse_scales[presum_idx][scale_idx]);
         }
       }
     }
@@ -987,11 +1023,19 @@ void strassen_winograd_reference(const Options &options) {
          std::fabs(std::fma(options.alpha, products[4][offset], beta_c(row + halfM, column + halfN))));
     }
   }
+  return presum_scale_a;
 }
 
-bool verify_a_presums(const Options& options, ElementA const* device_presum_A) {
+bool verify_a_presums(const Options& options, ElementA const* device_presum_A,
+                      ElementBlockScale const* device_scales, PresumScalesA const& reference_scales) {
   const int halfM = options.m / 2;
   const int halfK = options.k / 2;
+  constexpr int ScaleK = Gemm::CollectiveMainloop::ScaleGranularityK;
+  auto reference_layout = ScaleConfig::tile_atom_to_shape_SFA(make_shape(halfM,1,halfK,1));
+  auto workspace_layout = ScaleConfig::tile_atom_to_shape_SFA(make_shape(4*halfM,1,halfK,1));
+  std::vector<ElementBlockScale> computed_scales(size(filter_zeros(workspace_layout)));
+  CUDA_CHECK(cudaMemcpy(computed_scales.data(), device_scales,
+                        computed_scales.size() * sizeof(ElementBlockScale), cudaMemcpyDeviceToHost));
   const size_t presum_elements = size_t(halfM) * halfK;
   std::vector<ElementA> computed_presum_A(4 * presum_elements);
   CUDA_CHECK(cudaMemcpy(computed_presum_A.data(), device_presum_A,
@@ -1012,6 +1056,20 @@ bool verify_a_presums(const Options& options, ElementA const* device_presum_A) {
   bool all_passed = true;
   for (auto const& check : checks) {
     int workspace_idx = AllPresumsM0::indexAPresum(check.presum);
+    bool scales_passed = true;
+    for (int row = 0; row < halfM && scales_passed; ++row) {
+      for (int inner = 0; inner < halfK; inner += ScaleK) {
+        float expected = reference_scales[check.reference_idx][reference_layout(make_coord(row,inner,0))];
+        float actual = computed_scales[workspace_layout(make_coord(workspace_idx*halfM + row,inner,0))];
+        if (expected != actual) {
+          printf("  A presum %s scale mismatch at row %d, K block %d: reference %.9g, computed %.9g\n",
+                 check.name, row, inner/ScaleK, expected, actual);
+          scales_passed = false;
+          break;
+        }
+      }
+    }
+    std::cout << "  A presum " << check.name << " scales: " << (scales_passed ? "Passed" : "Failed") << std::endl;
     bool passed = true;
     for (size_t idx = 0; idx < presum_elements; ++idx) {
       ElementA reference = reference_presum_A[check.reference_idx][idx];
@@ -1027,25 +1085,25 @@ bool verify_a_presums(const Options& options, ElementA const* device_presum_A) {
       }
     }
     std::cout << "  A presum " << check.name << ": " << (passed ? "Passed" : "Failed") << std::endl;
-    all_passed = all_passed && passed;
+    all_passed = all_passed && scales_passed && passed;
   }
   return all_passed;
 }
 
-bool verify(const Options &options, ElementA const* device_presum_A) {
+bool verify(const Options &options, ElementA const* device_presum_A, ElementBlockScale const* device_scales) {
   int available_cpus = omp_get_num_procs();
   int reference_threads = available_cpus > 1 ? available_cpus / 2 : 1;
   int previous_threads = omp_get_max_threads();
   int previous_dynamic = omp_get_dynamic();
   omp_set_dynamic(0);
   omp_set_num_threads(reference_threads);
-  std::cout << "  Host Strassen-Winograd reference: " << reference_threads << " threads ("
+  std::cout << "  Strassen-Winograd reference with GPU A-scale reciprocals: " << reference_threads << " threads ("
             << available_cpus << " available CPUs)" << std::endl;
-  strassen_winograd_reference(options);
+  auto reference_scales = strassen_winograd_reference(options);
   omp_set_num_threads(previous_threads);
   omp_set_dynamic(previous_dynamic);
 
-  bool passed_A_presums = verify_a_presums(options, device_presum_A);
+  bool passed_A_presums = verify_a_presums(options, device_presum_A, device_scales, reference_scales);
 
   tensor_D.sync_host();
 
@@ -1151,7 +1209,8 @@ int run(Options &options)
 
   if (options.reference_check) {
     CUDA_CHECK(cudaDeviceSynchronize());
-    result.passed = verify(options, Gemm::get_presum_a_ptr(arguments, workspace.get()));
+    result.passed = verify(options, Gemm::get_presum_a_ptr(arguments, workspace.get()),
+                 Gemm::get_presum_a_scale_ptr(arguments, workspace.get()));
 
     std::cout << "  Disposition: " << (result.passed ? "Passed" : "Failed") << std::endl;
 
