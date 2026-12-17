@@ -2437,6 +2437,23 @@ struct CollectiveStrassenMma<
         }
         warpgroup_commit_batch();
 
+        if (m_split == 0) {
+          if ((StrassenMiGroup::hasM0() && !is_fused) || (is_fused && sub_m_idx == 0)) {
+            presum_compute_store(presumComputeIterationsA, thread_idx, read_stage, presum_iter, shared_presum_tensors);
+            bool last_presum_iters = require_presum_stores_in_last_iters && k_tile_count <= PresumStages;
+            presum_compute_store2(presumComputeIterationsA, thread_idx, read_stage, last_presum_iters, presum_iter,
+                                  m_coord, n_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_a()),
+                                  iter_PresumA_M, shared_presum_tensors, presum_outputs, mainloop_params, e2);
+          } else if ((StrassenMiGroup::hasM1() && !is_fused) || (is_fused && sub_m_idx == 1)) {
+            bool last_presum_iters = require_presum_stores_in_last_iters && k_tile_count < PresumStages &&
+                                    presum_iter < presumComputeIterationsB + PresumStages;
+            presum_compute_store_b(presumComputeIterationsB, thread_idx, read_stage, 0, presum_iter,
+                                  m_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_b()),
+                                  n_coord, sub_m_idx, iter_PresumB_M, shared_presum_tensors, presum_outputs, mainloop_params);
+            presum_compute_store2_b(presumComputeIterationsB, thread_idx, prev_read_stage, last_presum_iters, presum_iter,
+                                    m_coord * (1 << mainloop_params.get_presum_tile_log_multiplier_b()), n_coord, iter_PresumB_M, shared_presum_tensors, presum_outputs, mainloop_params, e2);
+          }
+        }
         /// Wait on the GMMA barrier for K_PIPE_MMAS (or fewer) outstanding to ensure smem_pipe_write is consumed
         warpgroup_fence_operand(accumulation());
 
