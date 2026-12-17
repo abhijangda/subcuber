@@ -171,7 +171,9 @@ struct CollectiveStrassenMma<
   static const int NumMMAThreads = size(TiledMma{});
   static const uint PresumComputeElemsPerIter = (size<0>(PresumTileShapeA{}) * size<1>(PresumTileShapeA{}) * sizeof(ElementA))/sizeof(float);
   static const uint PresumComputeThreads = MIN(NumMMAThreads, PresumComputeElemsPerIter);
-  using PresumVecTypeA = Array<ElementA, ((size<0>(PresumTileShapeA{}) * size<1>(PresumTileShapeA{}))/PresumComputeThreads*sizeof(ElementA))/sizeof(ElementA)>;
+  static constexpr int PresumElementsPerThreadA = size(PresumTileShapeA{}) / PresumComputeThreads;
+  static constexpr int PresumPassesA = PresumElementsPerThreadA == 8 && size<1,0>(LayoutSFA{}) == 128 ? 2 : 1;
+  using PresumVecTypeA = Array<ElementA, PresumElementsPerThreadA / PresumPassesA>;
   using PresumVecTypeB = Array<ElementA, ((size<0>(PresumTileShapeB{}) * size<1>(PresumTileShapeB{}))/PresumComputeThreads*sizeof(ElementA))/sizeof(ElementA)>;
   using PresumComputeType = ElementAccumulator;
   using PresumComputeToIOTypeA = NumericArrayConverter<ElementA, PresumComputeType, PresumVecTypeA::kElements>;
@@ -1887,10 +1889,20 @@ struct CollectiveStrassenMma<
                        PresumTensorStorage& shared_presum_tensors) {
     if constexpr (StrassenMiGroup::hasM0() && AllPresums::computeAnyAPresum()) {
       if (presumIter >= presumComputeIterationsA || thread_idx >= PresumComputeThreads) return;
+      CUTLASS_PRAGMA_NO_UNROLL
+      for (int pass = 0; pass < PresumPassesA; ++pass) {
+        presum_compute_fragment(thread_idx + pass * PresumComputeThreads, presum_read_stage, shared_presum_tensors);
+      }
+    }
+  }
+
+  CUTLASS_DEVICE void
+  presum_compute_fragment(int thread_idx, uint presum_read_stage, PresumTensorStorage& shared_presum_tensors) {
+    if constexpr (StrassenMiGroup::hasM0() && AllPresums::computeAnyAPresum()) {
       auto smem_a0_ptr = shared_presum_tensors.smem_A0.data() + presum_read_stage*4*PresumSingleStageSize + thread_idx * PresumVecTypeA::kElements;
       PresumIOToComputeTypeA presum_io_to_compute_type;
       PresumComputeToIOTypeA presum_compute_to_io_type;
-      
+
       constexpr int ScaleThreads = ScaleGranularityK / PresumVecTypeA::kElements;
       static_assert(ScaleGranularityM == 1 && size<1>(PresumTileShapeA{}) % ScaleGranularityK == 0);
       static_assert(ScaleGranularityK % PresumVecTypeA::kElements == 0);
