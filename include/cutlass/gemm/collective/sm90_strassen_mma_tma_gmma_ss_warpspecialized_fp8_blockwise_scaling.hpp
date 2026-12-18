@@ -307,7 +307,7 @@ struct CollectiveStrassenMma<
   static_assert(cute::is_same_v<ElementAccumulator, ElementBlockScale>,
              "ElementAccumulator and ElementBlockScale should be same datatype");
 
-  using NumSplitsM = cute::C<get<0>(TileShape_{}) / 128>;
+  using NumSplitsM = cute::C<get<0>(TileShape_{}) / (NumMMAThreads == NumThreadsPerWarpGroup ? 64 : 128)>;
   static_assert(NumSplitsM{} == 1 || NumSplitsM{} == 2);
 
   struct SharedStorage
