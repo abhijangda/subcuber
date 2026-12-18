@@ -189,6 +189,60 @@ __global__ __launch_bounds__(Threads, 4) void quantize_bf16_fp8_strassen_a_kerne
 	}
 }
 
+__device__ __forceinline__ float4 unpack_fp8_quad(__nv_fp8x4_e4m3 packed) {
+	float2 const lower = __half22float2(__nv_cvt_fp8x2_to_halfraw2(packed.__x, __NV_E4M3));
+	float2 const upper = __half22float2(__nv_cvt_fp8x2_to_halfraw2(packed.__x >> 16, __NV_E4M3));
+	return make_float4(lower.x, lower.y, upper.x, upper.y);
+}
+
+template <int Threads>
+__global__ void presum_fp8_fp8_strassen_a_kernel(
+		__nv_fp8_e4m3* __restrict__ output, float* __restrict__ scales,
+		__nv_fp8_e4m3 const* __restrict__ input, float const* __restrict__ input_scales,
+		int half_rows, int groups, int64_t input_stride, int64_t input_scale_stride,
+		int64_t scale_stride) {
+	constexpr int VectorsPerGroup = RmsnormQuantizeGroupSize / 4;
+	int const row = blockIdx.x;
+	int const lane = threadIdx.x % VectorsPerGroup;
+	int const half_vectors = groups * VectorsPerGroup;
+	int64_t const matrix_vectors = int64_t(half_rows) * half_vectors;
+	auto const* top = reinterpret_cast<__nv_fp8x4_e4m3 const*>(input + row * input_stride);
+	auto const* bottom = reinterpret_cast<__nv_fp8x4_e4m3 const*>(input + (row + half_rows) * input_stride);
+	auto* dst = reinterpret_cast<__nv_fp8x4_e4m3*>(output) + int64_t(row) * half_vectors;
+	for (int group = threadIdx.x / VectorsPerGroup; group < groups; group += Threads / VectorsPerGroup) {
+		int const vector = group * VectorsPerGroup + lane;
+		auto const* left = input_scales + group * input_scale_stride + row;
+		auto const* right = left + groups * input_scale_stride;
+		float const scale0 = left[0], scale1 = right[0], scale2 = left[half_rows], scale3 = right[half_rows];
+		float4 const a0 = unpack_fp8_quad(top[vector]);
+		float4 const a1 = unpack_fp8_quad(top[half_vectors + vector]);
+		float4 const a2 = unpack_fp8_quad(bottom[vector]);
+		float4 const a3 = unpack_fp8_quad(bottom[half_vectors + vector]);
+		auto combine = [](float4 values, float factor, float4 addend) {
+			return make_float4(__fmaf_rn(values.x, factor, addend.x), __fmaf_rn(values.y, factor, addend.y),
+					__fmaf_rn(values.z, factor, addend.z), __fmaf_rn(values.w, factor, addend.w));
+		};
+		auto negate = [](float4 values) { return make_float4(-values.x, -values.y, -values.z, -values.w); };
+		float4 const scaled2 = make_float4(__fmul_rn(a2.x, scale2), __fmul_rn(a2.y, scale2),
+				__fmul_rn(a2.z, scale2), __fmul_rn(a2.w, scale2));
+		float4 const s1 = combine(a3, scale3, scaled2);
+		float4 const s2 = combine(a0, -scale0, s1);
+		float4 const presums[4] = {combine(a0, scale0, negate(scaled2)), s1, s2, combine(a1, scale1, negate(s2))};
+#pragma unroll
+		for (int matrix = 0; matrix < 4; ++matrix) {
+			float4 const values = presums[matrix];
+			float absmax = fmaxf(fmaxf(fabsf(values.x), fabsf(values.y)), fmaxf(fabsf(values.z), fabsf(values.w)));
+			absmax = __uint_as_float(__reduce_max_sync(0xffffffffu, __float_as_uint(absmax)));
+			float const scale = fmaxf(absmax, FLT_MIN * 448.0f) * (1.0f / 448.0f);
+			if (lane == 0) scales[(int64_t(group) * 4 + matrix) * scale_stride + row] = scale;
+			float inverse;
+			asm("rcp.approx.ftz.f32 %0, %1;" : "=f"(inverse) : "f"(scale));
+			dst[matrix * matrix_vectors + vector] = __nv_fp8x4_e4m3(make_float4(
+					values.x * inverse, values.y * inverse, values.z * inverse, values.w * inverse));
+		}
+	}
+}
+
 template <bool Strassen>
 inline cudaError_t launch_quantize_bf16_fp8_impl(
 		__nv_fp8_e4m3* output, float* scales, __nv_bfloat16 const* input,
@@ -516,6 +570,28 @@ inline cudaError_t launch_rmsnorm_and_quantize_strassen_a(
 	}
 	return detail::launch_rmsnorm_strassen_a_with_cache<256>(
 			output, scales, input, weight, rows, hidden_size, epsilon, stream, input_stride, scale_stride);
+}
+
+inline cudaError_t launch_presum_fp8_fp8_strassen_a(
+		__nv_fp8_e4m3* output, float* scales, __nv_fp8_e4m3 const* input, float const* input_scales,
+		int rows, int hidden_size, cudaStream_t stream = nullptr, int64_t input_stride = 0,
+		int64_t input_scale_stride = 0, int64_t scale_stride = 0) {
+	if (input_stride == 0) input_stride = hidden_size;
+	if (input_scale_stride == 0) input_scale_stride = rows;
+	if (scale_stride == 0) scale_stride = rows / 2;
+	if (rows < 0 || rows % 2 != 0 || hidden_size <= 0 || hidden_size % (2 * RmsnormQuantizeGroupSize) != 0 ||
+			input_stride < hidden_size || input_stride % 4 != 0 || input_scale_stride < rows || scale_stride < rows / 2) {
+		return cudaErrorInvalidValue;
+	}
+	if (rows == 0) return cudaSuccess;
+	if (!input || !output || !input_scales || !scales || reinterpret_cast<uintptr_t>(input) % 4 != 0 ||
+			reinterpret_cast<uintptr_t>(output) % 4 != 0 || reinterpret_cast<uintptr_t>(input_scales) % alignof(float) != 0 ||
+			reinterpret_cast<uintptr_t>(scales) % alignof(float) != 0) return cudaErrorInvalidValue;
+	constexpr int Threads = 256;
+	int const groups = hidden_size / (2 * RmsnormQuantizeGroupSize);
+	detail::presum_fp8_fp8_strassen_a_kernel<Threads><<<rows / 2, Threads, 0, stream>>>(
+			output, scales, input, input_scales, rows / 2, groups, input_stride, input_scale_stride, scale_stride);
+	return cudaGetLastError();
 }
 
 inline cudaError_t launch_quantize_bf16_fp8(

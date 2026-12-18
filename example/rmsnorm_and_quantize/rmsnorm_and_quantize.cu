@@ -21,7 +21,8 @@ void check(cudaError_t result) {
   }
 }
 
-__global__ void initialize(__nv_bfloat16* input, __nv_bfloat16* weight,
+template <class Input>
+__global__ void initialize(Input* input, __nv_bfloat16* weight,
                            int rows, int hidden, int stride) {
   size_t const index = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
   if (index < size_t(rows) * stride) {
@@ -34,11 +35,59 @@ __global__ void initialize(__nv_bfloat16* input, __nv_bfloat16* weight,
     if (row == 0 || (row == 2 && column < 128)) value = 0.0f;
     if (row == 1) value *= 1.0e-6f;
     if (row == 3) value = column % 2 == 0 ? 1.0f : -1.0f;
-    input[index] = __float2bfloat16_rn(value);
+    input[index] = Input(value);
   }
   if (weight != nullptr && index < size_t(hidden)) {
     float value = float(int(index % 65) - 32) / 32.0f;
     weight[index] = __float2bfloat16_rn(value);
+  }
+}
+
+__global__ void initialize_scales(float* scales, size_t count) {
+  size_t const index = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+  if (index < count) {
+    unsigned const bits = unsigned(index) * 2654435761u + 1013904223u;
+    scales[index] = __uint_as_float(0x3c000000u | (bits & 0x01ffffffu));
+  }
+}
+
+__global__ void reference_fp8_presums(__nv_fp8_e4m3* output, float* scales,
+                                      __nv_fp8_e4m3 const* input, float const* input_scales,
+                                      int rows, int hidden, int stride, int input_scale_stride,
+                                      int scale_stride) {
+  size_t const block = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+  int const groups = hidden / 256;
+  int const half_rows = rows / 2;
+  size_t const matrix_blocks = size_t(half_rows) * groups;
+  if (block >= 4 * matrix_blocks) return;
+  int const matrix = block / matrix_blocks;
+  int const row = block % matrix_blocks / groups;
+  int const group = block % groups;
+  auto value = [&](int element) {
+    auto operand = [&](int quadrant) {
+      int const source_row = row + quadrant / 2 * half_rows;
+      int const source_group = group + quadrant % 2 * groups;
+      return float(input[size_t(source_row) * stride + source_group * 128 + element]);
+    };
+    auto scale = [&](int quadrant) {
+      return input_scales[size_t(group + quadrant % 2 * groups) * input_scale_stride +
+                          row + quadrant / 2 * half_rows];
+    };
+    float const a2 = __fmul_rn(operand(2), scale(2));
+    if (matrix == 0) return fmaf(operand(0), scale(0), -a2);
+    float const s1 = fmaf(operand(3), scale(3), a2);
+    if (matrix == 1) return s1;
+    float const s2 = fmaf(-operand(0), scale(0), s1);
+    return matrix == 2 ? s2 : fmaf(operand(1), scale(1), -s2);
+  };
+  float absmax = FLT_MIN * 448.0f;
+  for (int element = 0; element < 128; ++element) absmax = fmaxf(absmax, fabsf(value(element)));
+  float const scale = absmax * (1.0f / 448.0f);
+  scales[(size_t(group) * 4 + matrix) * scale_stride + row] = scale;
+  float inverse;
+  asm("rcp.approx.ftz.f32 %0, %1;" : "=f"(inverse) : "f"(scale));
+  for (int element = 0; element < 128; ++element) {
+    output[block * 128 + element] = __nv_fp8_e4m3(value(element) * inverse);
   }
 }
 
@@ -216,15 +265,17 @@ int run(int argc, char const** argv) {
     std::cout << "Usage: rmsnorm_and_quantize [--rows=8192] [--hidden=8192] "
                  "[--iterations=1000] [--warmup=100] [--buffers=10] [--check=1] [--device=0] "
                  "[--epsilon=1e-6] [--input-padding=0] [--scale-padding=0] [--strassen] "
-                 "[--quantize-only] [--zero-input]\n";
+                 "[--quantize-only | --presum-only] [--zero-input]\n";
     return 0;
   }
   int rows = 8192, hidden = 8192, iterations = 1000, warmup = 100;
   int buffers = 10;
   int verify = 1, device = 0, input_padding = 0, scale_padding = 0;
   float epsilon = 1.0e-6f;
-  bool const strassen = command.check_cmd_line_flag("strassen");
+  bool const presum_only = command.check_cmd_line_flag("presum-only");
+  bool const strassen = presum_only || command.check_cmd_line_flag("strassen");
   bool const quantize_only = command.check_cmd_line_flag("quantize-only");
+  bool const normalize = !quantize_only && !presum_only;
   command.get_cmd_line_argument("rows", rows);
   command.get_cmd_line_argument("hidden", hidden);
   command.get_cmd_line_argument("iterations", iterations);
@@ -238,7 +289,7 @@ int run(int argc, char const** argv) {
   if (rows <= 0 || hidden <= 0 || hidden % 128 != 0 || iterations < 0 || warmup < 0 || buffers <= 0 ||
       (strassen && (rows % 2 != 0 || hidden % 256 != 0)) ||
       input_padding < 0 || input_padding % 4 != 0 || scale_padding < 0 ||
-      (!quantize_only && (!std::isfinite(epsilon) || epsilon <= 0.0f))) {
+      (presum_only && quantize_only) || (normalize && (!std::isfinite(epsilon) || epsilon <= 0.0f))) {
     std::cerr << "Invalid shape, padding, epsilon, buffer count, or iteration count\n";
     return 1;
   }
@@ -248,33 +299,54 @@ int run(int argc, char const** argv) {
   int const input_stride = hidden + input_padding;
   int const output_rows = strassen ? rows / 2 : rows;
   int const output_hidden = strassen ? hidden / 2 : hidden;
-  int const matrices = strassen ? 7 : 1;
+  int const matrices = presum_only ? 4 : (strassen ? 7 : 1);
   int const scale_stride = output_rows + scale_padding;
+  int const input_scale_stride = rows + scale_padding;
   size_t const elements = size_t(rows) * hidden;
   size_t const input_elements = size_t(rows) * input_stride;
   size_t const output_elements = size_t(matrices) * output_rows * output_hidden;
   size_t const scale_elements = size_t(matrices) * scale_stride * (output_hidden / 128);
-  cutlass::device_memory::allocation<__nv_bfloat16> input(input_elements * buffers);
-  size_t const weight_elements = quantize_only ? 0 : size_t(hidden);
+  size_t const input_scale_elements = presum_only ? size_t(input_scale_stride) * (hidden / 128) : 0;
+  cutlass::device_memory::allocation<__nv_fp8_e4m3> fp8_input(presum_only ? input_elements * buffers : 0);
+  cutlass::device_memory::allocation<float> input_scales(input_scale_elements * buffers);
+  cutlass::device_memory::allocation<__nv_bfloat16> input(presum_only ? 0 : input_elements * buffers);
+  size_t const weight_elements = normalize ? size_t(hidden) : 0;
   cutlass::device_memory::allocation<__nv_bfloat16> weight(weight_elements * buffers);
   cutlass::device_memory::allocation<__nv_fp8_e4m3> output(output_elements * buffers);
   cutlass::device_memory::allocation<float> scales(scale_elements * buffers);
   cudaStream_t stream;
   check(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
   for (int buffer = 0; buffer < buffers; ++buffer) {
+    if (presum_only) {
+      initialize<<<(input_elements + 255) / 256, 256, 0, stream>>>(
+          fp8_input.get() + size_t(buffer) * input_elements, nullptr, rows, hidden, input_stride);
+      check(cudaGetLastError());
+      initialize_scales<<<(input_scale_elements + 255) / 256, 256, 0, stream>>>(
+          input_scales.get() + size_t(buffer) * input_scale_elements, input_scale_elements);
+      check(cudaGetLastError());
+      continue;
+    }
     initialize<<<(input_elements + 255) / 256, 256, 0, stream>>>(
         input.get() + size_t(buffer) * input_elements,
       quantize_only ? nullptr : weight.get() + size_t(buffer) * hidden, rows, hidden, input_stride);
     check(cudaGetLastError());
   }
   if (command.check_cmd_line_flag("zero-input")) {
-    check(cudaMemsetAsync(input.get(), 0, input_elements * buffers * sizeof(__nv_bfloat16), stream));
+    if (presum_only) check(cudaMemsetAsync(fp8_input.get(), 0, input_elements * buffers, stream));
+    else check(cudaMemsetAsync(input.get(), 0, input_elements * buffers * sizeof(__nv_bfloat16), stream));
   }
   check(cudaMemsetAsync(output.get(), 0x7f, output_elements * buffers, stream));
   check(cudaMemsetAsync(scales.get(), 0xff, scale_elements * buffers * sizeof(float), stream));
   auto launch = [&](int buffer) {
     auto* buffer_output = output.get() + size_t(buffer) * output_elements;
     auto* buffer_scales = scales.get() + size_t(buffer) * scale_elements;
+    if (presum_only) {
+      check(strassen::elementwise::launch_presum_fp8_fp8_strassen_a(
+          buffer_output, buffer_scales, fp8_input.get() + size_t(buffer) * input_elements,
+          input_scales.get() + size_t(buffer) * input_scale_elements, rows, hidden,
+          stream, input_stride, input_scale_stride, scale_stride));
+      return;
+    }
     auto const* buffer_input = input.get() + size_t(buffer) * input_elements;
     auto const* buffer_weight = quantize_only ? nullptr : weight.get() + size_t(buffer) * hidden;
     if (quantize_only) {
@@ -299,19 +371,20 @@ int run(int argc, char const** argv) {
   };
   for (int buffer = 0; buffer < buffers; ++buffer) launch(buffer);
   check(cudaStreamSynchronize(stream));
-  std::cout << properties.name << (quantize_only ? ": quantization only, BF16 [" : ": RMSNorm, BF16 [")
+  std::cout << properties.name << (presum_only ? ": A presums, E4M3 [" :
+      (quantize_only ? ": quantization only, BF16 [" : ": RMSNorm, BF16 ["))
             << rows << ", " << hidden
             << "] -> " << matrices << " E4M3 matrices [" << output_rows << ", "
             << output_hidden << "], " << output_elements / 128 << " FP32 scales\n";
-  double const buffer_bytes = input_elements * 2.0 + weight_elements * 2.0 +
+  double const buffer_bytes = input_elements * (presum_only ? 1.0 : 2.0) + input_scale_elements * sizeof(float) + weight_elements * 2.0 +
       output_elements + scale_elements * sizeof(float);
   std::cout << "Rotating buffers: " << buffers << "; footprint: "
             << buffer_bytes * buffers / (1024.0 * 1024.0) << " MiB; L2: "
             << properties.l2CacheSize / (1024.0 * 1024.0) << " MiB\n";
 
   if (verify) {
-    if (strassen && !verify_strassen_scale_layout(rows / 2, hidden / 2, scale_stride)) return 1;
-    {
+    if (strassen && !presum_only && !verify_strassen_scale_layout(rows / 2, hidden / 2, scale_stride)) return 1;
+    if (!presum_only) {
       cutlass::device_memory::allocation<unsigned> mismatches(1);
       check(cudaMemsetAsync(mismatches.get(), 0, sizeof(unsigned), stream));
       verify_fp8_quad_division<<<4096 * 128 / 256, 256, 0, stream>>>(mismatches.get());
@@ -325,23 +398,27 @@ int run(int argc, char const** argv) {
       }
       std::cout << "PASS: 2097152 quad and 4194304 octet FP8 boundary/extreme cases match precise division\n";
     }
-    cutlass::device_memory::allocation<float> inverse_rms(quantize_only ? 0 : rows);
-    cutlass::device_memory::allocation<__nv_bfloat16> normalized(elements);
+    cutlass::device_memory::allocation<float> inverse_rms(normalize ? rows : 0);
+    cutlass::device_memory::allocation<__nv_bfloat16> normalized(presum_only ? 0 : elements);
     cutlass::device_memory::allocation<__nv_fp8_e4m3> expected(output_elements);
     cutlass::device_memory::allocation<float> expected_scales(scale_elements);
-    cutlass::device_memory::allocation<float> operands(strassen ? output_elements : 0);
+    cutlass::device_memory::allocation<float> operands(strassen && !presum_only ? output_elements : 0);
     check(cudaMemsetAsync(expected_scales.get(), 0xff, scale_elements * sizeof(float), stream));
     if (quantize_only) {
       check(cudaMemcpy2DAsync(normalized.get(), size_t(hidden) * sizeof(__nv_bfloat16),
         input.get(), size_t(input_stride) * sizeof(__nv_bfloat16),
         size_t(hidden) * sizeof(__nv_bfloat16), rows, cudaMemcpyDeviceToDevice, stream));
-    } else {
+    } else if (normalize) {
       reference_rms<<<(rows + 127) / 128, 128, 0, stream>>>(
         inverse_rms.get(), input.get(), rows, hidden, input_stride, epsilon);
       reference_normalize<<<(elements + 255) / 256, 256, 0, stream>>>(
         normalized.get(), input.get(), weight.get(), inverse_rms.get(), rows, hidden, input_stride);
     }
-    if (strassen) {
+    if (presum_only) {
+      reference_fp8_presums<<<(output_elements / 128 + 127) / 128, 128, 0, stream>>>(
+          expected.get(), expected_scales.get(), fp8_input.get(), input_scales.get(),
+          rows, hidden, input_stride, input_scale_stride, scale_stride);
+    } else if (strassen) {
       reference_strassen_presums<<<(elements / 4 + 255) / 256, 256, 0, stream>>>(
         operands.get(), normalized.get(), rows, hidden);
       reference_strassen_quantize<<<(output_elements / 128 + 127) / 128, 128, 0, stream>>>(
@@ -395,7 +472,8 @@ int run(int argc, char const** argv) {
     float elapsed;
     check(cudaEventElapsedTime(&elapsed, begin, end));
     double const milliseconds = elapsed / iterations;
-    double const minimum_bytes = elements * 2.0 + weight_elements * 2.0 + output_elements * (1.0 + 4.0 / 128);
+    double const minimum_bytes = elements * (presum_only ? 1.0 + 4.0 / 128 : 2.0) +
+      weight_elements * 2.0 + output_elements * (1.0 + 4.0 / 128);
     std::cout << std::fixed << std::setprecision(3) << "Average: " << milliseconds * 1000.0
               << " us; effective bandwidth: " << minimum_bytes / (milliseconds * 1.0e9)
               << " TB/s (" << iterations << " iterations, " << warmup << " warmups, "

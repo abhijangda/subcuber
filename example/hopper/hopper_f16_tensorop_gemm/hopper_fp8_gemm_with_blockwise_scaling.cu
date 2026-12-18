@@ -98,10 +98,10 @@ using         LayoutB     = cutlass::layout::ColumnMajor;                   // L
 constexpr int AlignmentB  = 128 / cutlass::sizeof_bits<ElementB>::value;    // Memory access granularity/alignment of B matrix in units of elements (up to 16 bytes)
 
 // D matrix configuration
-using         ElementD    = cutlass::bfloat16_t;
+using         ElementD    = cutlass::half_t;
 using         LayoutD     = cutlass::layout::RowMajor;
 constexpr int AlignmentD  = 128 / cutlass::sizeof_bits<ElementD>::value;
-using         ElementC    = void; //cutlass::bfloat16_t;
+using         ElementC    = cutlass::half_t;
 using         LayoutC     = LayoutD;
 constexpr int AlignmentC  = AlignmentD;
 
@@ -122,7 +122,7 @@ using EpilogueSchedule    = cutlass::epilogue::TmaWarpSpecialized;
 
 #elif defined(COOPERATIVE)
 using TileShape           = Shape<_256,_128,_128>;                           // Threadblock-level tile size
-using ClusterShape        = Shape<_1,_2,_1>;                                // Shape of the threadblocks in a cluster
+using ClusterShape        = Shape<_2,_1,_1>;                                // Shape of the threadblocks in a cluster
 
 using KernelSchedule      = cutlass::gemm::KernelTmaWarpSpecializedCooperativeFP8BlockScaledAccum; 
 using EpilogueSchedule    = cutlass::epilogue::TmaWarpSpecializedCooperative;

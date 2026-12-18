@@ -259,20 +259,22 @@ void KernelPresumGlobalCompute(typename GemmKernel0::Params params, int problem_
     auto compute_a1 = presum_io_to_compute_type(a1);
     auto compute_a2 = presum_io_to_compute_type(a2);
     auto compute_a3 = presum_io_to_compute_type(a3);
+    decltype(compute_a0) s1, s2, a02, a1s2;
     if constexpr (requires { params.mainloop.ptr_SFA; }) {
       CUTLASS_PRAGMA_UNROLL
       for (int element_idx = 0; element_idx < PresumVecType::kElements; ++element_idx) {
-        compute_a0[element_idx] = __fmul_rn(compute_a0[element_idx], scale_a0);
-        compute_a1[element_idx] = __fmul_rn(compute_a1[element_idx], scale_a1);
-        compute_a2[element_idx] = __fmul_rn(compute_a2[element_idx], scale_a2);
-        compute_a3[element_idx] = __fmul_rn(compute_a3[element_idx], scale_a3);
+        float scaled_a2 = __fmul_rn(compute_a2[element_idx], scale_a2);
+        s1[element_idx] = __fmaf_rn(compute_a3[element_idx], scale_a3, scaled_a2);
+        s2[element_idx] = __fmaf_rn(-compute_a0[element_idx], scale_a0, s1[element_idx]);
+        a02[element_idx] = __fmaf_rn(compute_a0[element_idx], scale_a0, -scaled_a2);
+        a1s2[element_idx] = __fmaf_rn(compute_a1[element_idx], scale_a1, -s2[element_idx]);
       }
+    } else {
+      s1 = compute_a2 + compute_a3;
+      s2 = s1 - compute_a0;
+      a02 = compute_a0 - compute_a2;
+      a1s2 = compute_a1 - s2;
     }
-
-    auto s1   = compute_a2 + compute_a3;
-    auto s2   = s1 - compute_a0;
-    auto a02  = compute_a0 - compute_a2;
-    auto a1s2 = compute_a1 - s2;
 
     ElementBlockScale scale_s1 = 1.0f;
     ElementBlockScale scale_s2 = 1.0f;
@@ -285,9 +287,11 @@ void KernelPresumGlobalCompute(typename GemmKernel0::Params params, int problem_
       static_assert(ScaleGranularityK % PresumVecType::kElements == 0);
       static_assert(ScaleThreads > 0 && ScaleThreads <= 32 && (ScaleThreads & (ScaleThreads - 1)) == 0);
       static_assert(PresumShapeA::kN % ScaleGranularityK == 0);
+      constexpr float fp8_max = cute::is_same_v<ElementA, cutlass::float_e4m3_t> ? 448.0f : 57344.0f;
+      constexpr float inv_fp8_max = 1.0f / fp8_max;
 
       auto quantize_presum = [&](auto& presum, bool check = false) {
-        ElementBlockScale max_abs = 0.0f;
+        ElementBlockScale max_abs = FLT_MIN * fp8_max;
         CUTLASS_PRAGMA_UNROLL
         for (int element_idx = 0; element_idx < PresumVecType::kElements; ++element_idx) {
           if (check == true && iter_PresumA_M.col < 128)
@@ -299,12 +303,12 @@ void KernelPresumGlobalCompute(typename GemmKernel0::Params params, int problem_
         for (int offset = ScaleThreads / 2; offset > 0; offset /= 2) {
           max_abs = fmaxf(max_abs, __shfl_xor_sync(active_mask, max_abs, offset, ScaleThreads));
         }
-        ElementBlockScale scale = max_abs > 0.0f ?
-          fmaxf(__fdiv_rn(max_abs, float(cutlass::platform::numeric_limits<ElementA>::max())),
-                FLT_MIN) : 1.0f;
+        ElementBlockScale scale = __fmul_rn(max_abs, inv_fp8_max);
+        ElementBlockScale inv_scale;
+        asm("rcp.approx.ftz.f32 %0, %1;" : "=f"(inv_scale) : "f"(scale));
         CUTLASS_PRAGMA_UNROLL
         for (int element_idx = 0; element_idx < PresumVecType::kElements; ++element_idx) {
-          presum[element_idx] = __fdiv_rn(presum[element_idx], scale);
+          presum[element_idx] = __fmul_rn(presum[element_idx], inv_scale);
         }
         return scale;
       };
