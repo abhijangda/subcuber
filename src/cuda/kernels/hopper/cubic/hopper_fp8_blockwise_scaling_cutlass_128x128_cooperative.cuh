@@ -8,14 +8,14 @@
 #include "cutlass/gemm/device/gemm_universal_adapter.h"
 #include "cutlass/gemm/kernel/gemm_universal.hpp"
 
-template <typename LayoutD_>
-class HopperFp8BlockwiseScalingCutlass128x128Cooperative {
+template <typename LayoutD_, int TileM, typename Cluster = cute::Shape<cute::_1, cute::_2, cute::_1>>
+class HopperFp8BlockwiseScalingCutlassCooperative {
 public:
   using ElementA = cutlass::float_e4m3_t;
   using ElementB = cutlass::float_e4m3_t;
   using ElementD = cutlass::bfloat16_t;
-  using TileShape = cute::Shape<cute::_128, cute::_128, cute::_128>;
-  using ClusterShape = cute::Shape<cute::_1, cute::_2, cute::_1>;
+  using TileShape = cute::Shape<cute::Int<TileM>, cute::_128, cute::_128>;
+  using ClusterShape = Cluster;
   using ScaleConfig = cutlass::detail::Sm90BlockwiseScaleConfig<1, 128, 128>;
   using LayoutSFA = decltype(ScaleConfig::deduce_layoutSFA());
   using LayoutSFB = decltype(ScaleConfig::deduce_layoutSFB());
@@ -63,3 +63,13 @@ public:
 private:
   CutlassGemm gemm_;
 };
+
+template <typename LayoutD>
+using HopperFp8BlockwiseScalingCutlass128x128Cooperative = HopperFp8BlockwiseScalingCutlassCooperative<LayoutD, 128>;
+
+template <typename LayoutD>
+using HopperFp8BlockwiseScalingCutlass256x128Cooperative = HopperFp8BlockwiseScalingCutlassCooperative<LayoutD, 256>;
+
+template <typename LayoutD, int TileM>
+using HopperFp8BlockwiseScalingCutlassCooperative2x1 =
+  HopperFp8BlockwiseScalingCutlassCooperative<LayoutD, TileM, cute::Shape<cute::_2, cute::_1, cute::_1>>;

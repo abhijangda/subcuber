@@ -343,7 +343,7 @@ bool initialize_tensor(
     }
 
     cutlass::reference::host::BlockFillRandomUniform(
-      view.data(), view.capacity(), seed, scope_max, scope_min, bits_input);
+      view.data(), view.capacity(), seed, scope_max, scope_min, -1);
   }
   else if (dist_kind == cutlass::Distribution::AllZeros) {
     cutlass::reference::host::TensorFill(view);
@@ -381,7 +381,7 @@ bool initialize_scale_tensor(
     scope_max = 4;
 
     cutlass::reference::host::BlockFillRandomUniform(
-      view.data(), view.capacity(), seed, scope_max, scope_min);
+      view.data(), view.capacity(), seed, scope_max, scope_min, -1);
   }
   else if (dist_kind == cutlass::Distribution::AllZeros) {
     cutlass::reference::host::TensorFill(view);

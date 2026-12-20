@@ -163,8 +163,8 @@ using ClusterShape        = Shape<_1,_2,_1>;                                // S
 const uint StageCountTypeM0   = cute::is_void_v<ElementC> ? 3 : 4;          // Stage count maximized based on the tile size
 const uint StageCountTypeM2M6 = cute::is_void_v<ElementC> ? 3 : 4;
 const uint StageCountTypeM4M5 = cute::is_void_v<ElementC> ? 3 : 4;
-using PresumTileShapeA    = Shape<_8, _128>;
-using PresumTileShapeB    = Shape<_8, _128>;
+using PresumTileShapeA    = Shape<_16, _128>;
+using PresumTileShapeB    = Shape<_16, _128>;
 using KernelScheduleM2To6 = cutlass::gemm::KernelTmaWarpSpecializedCooperativeFP8BlockScaledAccum;       // Kernel to launch based on the default setting in the Collective Builder
 using EpilogueScheduleM2To6 = cutlass::epilogue::TmaWarpSpecializedCooperative;
 using KernelScheduleM0 = cutlass::gemm::KernelTmaWarpSpecializedCooperativeFP8BlockScaledAccum;
@@ -194,10 +194,10 @@ using PresumOpts = cutlass::gemm::device::PresumOpt<>;//0,0,0,0>;
 //TODO: Stages 5 produces wrong results for C2
 
 using AllPresumsKernel = AllPresums<>;
-// using AllPresumsM0    =  AllPresums<PresumGlobalKernel,   PresumGlobalKernel,  PresumGlobalKernel,   PresumGlobalKernel,  //A Presums
-                                    // PresumGlobalKernel,   PresumGlobalKernel,  PresumGlobalKernel,   PresumGlobalKernel>; //B Presums
-using AllPresumsM0    = AllPresums<PresumCompute, PresumCompute, PresumCompute, PresumCompute,
-                                   PresumGlobalKernel,   PresumGlobalKernel,  PresumGlobalKernel,   PresumGlobalKernel>;//PresumCompute, PresumCompute, PresumCompute, PresumCompute>;
+using AllPresumsM0    =  AllPresums<PresumGlobalKernel,   PresumGlobalKernel,  PresumGlobalKernel,   PresumGlobalKernel,  //A Presums
+                                    PresumGlobalKernel,   PresumGlobalKernel,  PresumGlobalKernel,   PresumGlobalKernel>; //B Presums
+//using AllPresumsM0    = AllPresums<PresumCompute, PresumCompute, PresumCompute, PresumCompute,
+ //                                  PresumGlobalKernel,   PresumGlobalKernel,  PresumGlobalKernel,   PresumGlobalKernel>;//PresumCompute, PresumCompute, PresumCompute, PresumCompute>;
 //TODO: Can also divide presum among M0 and M1 if K * K/N is not big enough
 //TODO: If PresumShape and K/TK cannot cover all of A and B then report error
 
@@ -629,7 +629,7 @@ bool initialize_tensor(
   }
   if (!ones) {
     cutlass::reference::host::BlockFillRandomUniform(
-      view.data(), view.capacity(), seed, 4, -4, 0);
+      view.data(), view.capacity(), seed, 4, -4, 8);
   } else {
     cutlass::reference::host::TensorFill(view, Element(1.f));    
   }
@@ -652,7 +652,7 @@ bool initialize_scale_tensor(
     scope_max = 4;
 
     cutlass::reference::host::BlockFillRandomUniform(
-      view.data(), view.capacity(), seed, scope_max, scope_min);
+      view.data(), view.capacity(), seed, scope_max, scope_min, -1);
   }
   else if (ones) {
     cutlass::reference::host::TensorFill(view, Element(1.f));

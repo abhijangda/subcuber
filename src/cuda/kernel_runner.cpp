@@ -489,6 +489,14 @@ DECLARE_KERNEL_RUN_FN(run_hopper_f16_cutlass_128x128_pingpong_2x1_TNN);
 DECLARE_KERNEL_RUN_FN(run_hopper_f16_cutlass_128x128_pingpong_1x2_TNN);
 DECLARE_KERNEL_RUN_FN(run_hopper_f16_cutlass_128x256_cooperative_2x1_TNN);
 DECLARE_KERNEL_RUN_FN(run_hopper_f16_cutlass_128x256_cooperative_1x2_TNN);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_2x1_seq_TNT);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_2x1_par_TNT);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_2x1_seq_TNN);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_2x1_par_TNN);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_4x128_4x128_opt_no_2x1_seq_TNT);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_4x128_4x128_opt_no_2x1_par_TNT);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_4x128_4x128_opt_no_2x1_seq_TNN);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_4x128_4x128_opt_no_2x1_par_TNN);
 DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_1x2_seq_TNT);
 DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_1x2_par_TNT);
 DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_1x2_seq_TNN);
@@ -497,8 +505,30 @@ DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperat
 DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_4x128_4x128_opt_no_1x2_par_TNT);
 DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_4x128_4x128_opt_no_1x2_seq_TNN);
 DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_4x128_4x128_opt_no_1x2_par_TNN);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_2x1_seq_TNT);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_2x1_par_TNT);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_2x1_seq_TNN);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_2x1_par_TNN);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_2x1_seq_TNT);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_2x1_par_TNT);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_2x1_seq_TNN);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_2x1_par_TNN);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_1x2_seq_TNT);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_1x2_par_TNT);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_1x2_seq_TNN);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_1x2_par_TNN);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_1x2_seq_TNT);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_1x2_par_TNT);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_1x2_seq_TNN);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_1x2_par_TNN);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_cutlass_128x128_cooperative_2x1_TNT);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_cutlass_128x128_cooperative_2x1_TNN);
 DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_cutlass_128x128_cooperative_1x2_TNT);
 DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_cutlass_128x128_cooperative_1x2_TNN);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_cutlass_256x128_cooperative_2x1_TNT);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_cutlass_256x128_cooperative_2x1_TNN);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_cutlass_256x128_cooperative_1x2_TNT);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_cutlass_256x128_cooperative_1x2_TNN);
 #define HOPPER_B_PRESUM_KERNEL(name, level, grouped) DECLARE_HOPPER_F16_LAYOUT_RUN_FN(run_##name);
 #include "cuda/kernels/hopper/b_presum_kernel/kernels.inc"
 #undef HOPPER_B_PRESUM_KERNEL
@@ -1029,6 +1059,14 @@ static const KernelEntry kKernels[] = {
     {"hopper_f16_cutlass_128x128_pingpong_1x2_TNN", "hopper", "f16", 0, run_hopper_f16_cutlass_128x128_pingpong_1x2_TNN, false, false, "TNN"},
     {"hopper_f16_cutlass_128x256_cooperative_2x1_TNN", "hopper", "f16", 0, run_hopper_f16_cutlass_128x256_cooperative_2x1_TNN, false, false, "TNN"},
     {"hopper_f16_cutlass_128x256_cooperative_1x2_TNN", "hopper", "f16", 0, run_hopper_f16_cutlass_128x256_cooperative_1x2_TNN, false, false, "TNN"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_2x1_seq_TNT", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_2x1_seq_TNT, false, false, "TNT"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_2x1_par_TNT", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_2x1_par_TNT, false, false, "TNT"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_2x1_seq_TNN", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_2x1_seq_TNN, false, false, "TNN"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_2x1_par_TNN", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_2x1_par_TNN, false, false, "TNN"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_4x128_4x128_opt_no_2x1_seq_TNT", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_4x128_4x128_opt_no_2x1_seq_TNT, false, false, "TNT"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_4x128_4x128_opt_no_2x1_par_TNT", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_4x128_4x128_opt_no_2x1_par_TNT, false, false, "TNT"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_4x128_4x128_opt_no_2x1_seq_TNN", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_4x128_4x128_opt_no_2x1_seq_TNN, false, false, "TNN"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_4x128_4x128_opt_no_2x1_par_TNN", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_4x128_4x128_opt_no_2x1_par_TNN, false, false, "TNN"},
     {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_1x2_seq_TNT", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_1x2_seq_TNT, false, false, "TNT"},
     {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_1x2_par_TNT", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_1x2_par_TNT, false, false, "TNT"},
     {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_1x2_seq_TNN", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_1x2_seq_TNN, false, false, "TNN"},
@@ -1037,8 +1075,30 @@ static const KernelEntry kKernels[] = {
     {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_4x128_4x128_opt_no_1x2_par_TNT", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_4x128_4x128_opt_no_1x2_par_TNT, false, false, "TNT"},
     {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_4x128_4x128_opt_no_1x2_seq_TNN", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_4x128_4x128_opt_no_1x2_seq_TNN, false, false, "TNN"},
     {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_4x128_4x128_opt_no_1x2_par_TNN", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_4x128_4x128_opt_no_1x2_par_TNN, false, false, "TNN"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_2x1_seq_TNT", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_2x1_seq_TNT, false, false, "TNT"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_2x1_par_TNT", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_2x1_par_TNT, false, false, "TNT"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_2x1_seq_TNN", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_2x1_seq_TNN, false, false, "TNN"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_2x1_par_TNN", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_2x1_par_TNN, false, false, "TNN"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_2x1_seq_TNT", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_2x1_seq_TNT, false, false, "TNT"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_2x1_par_TNT", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_2x1_par_TNT, false, false, "TNT"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_2x1_seq_TNN", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_2x1_seq_TNN, false, false, "TNN"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_2x1_par_TNN", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_2x1_par_TNN, false, false, "TNN"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_1x2_seq_TNT", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_1x2_seq_TNT, false, false, "TNT"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_1x2_par_TNT", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_1x2_par_TNT, false, false, "TNT"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_1x2_seq_TNN", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_1x2_seq_TNN, false, false, "TNN"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_1x2_par_TNN", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_1x2_par_TNN, false, false, "TNN"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_1x2_seq_TNT", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_1x2_seq_TNT, false, false, "TNT"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_1x2_par_TNT", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_1x2_par_TNT, false, false, "TNT"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_1x2_seq_TNN", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_1x2_seq_TNN, false, false, "TNN"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_1x2_par_TNN", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_1x2_par_TNN, false, false, "TNN"},
+    {"hopper_fp8_blockwise_scaling_cutlass_128x128_cooperative_2x1_TNT", "hopper", "fp8", 0, run_hopper_fp8_blockwise_scaling_cutlass_128x128_cooperative_2x1_TNT, false, false, "TNT"},
+    {"hopper_fp8_blockwise_scaling_cutlass_128x128_cooperative_2x1_TNN", "hopper", "fp8", 0, run_hopper_fp8_blockwise_scaling_cutlass_128x128_cooperative_2x1_TNN, false, false, "TNN"},
     {"hopper_fp8_blockwise_scaling_cutlass_128x128_cooperative_1x2_TNT", "hopper", "fp8", 0, run_hopper_fp8_blockwise_scaling_cutlass_128x128_cooperative_1x2_TNT, false, false, "TNT"},
     {"hopper_fp8_blockwise_scaling_cutlass_128x128_cooperative_1x2_TNN", "hopper", "fp8", 0, run_hopper_fp8_blockwise_scaling_cutlass_128x128_cooperative_1x2_TNN, false, false, "TNN"},
+    {"hopper_fp8_blockwise_scaling_cutlass_256x128_cooperative_2x1_TNT", "hopper", "fp8", 0, run_hopper_fp8_blockwise_scaling_cutlass_256x128_cooperative_2x1_TNT, false, false, "TNT"},
+    {"hopper_fp8_blockwise_scaling_cutlass_256x128_cooperative_2x1_TNN", "hopper", "fp8", 0, run_hopper_fp8_blockwise_scaling_cutlass_256x128_cooperative_2x1_TNN, false, false, "TNN"},
+    {"hopper_fp8_blockwise_scaling_cutlass_256x128_cooperative_1x2_TNT", "hopper", "fp8", 0, run_hopper_fp8_blockwise_scaling_cutlass_256x128_cooperative_1x2_TNT, false, false, "TNT"},
+    {"hopper_fp8_blockwise_scaling_cutlass_256x128_cooperative_1x2_TNN", "hopper", "fp8", 0, run_hopper_fp8_blockwise_scaling_cutlass_256x128_cooperative_1x2_TNN, false, false, "TNN"},
   #define HOPPER_B_PRESUM_KERNEL(name, level, grouped) HOPPER_F16_LAYOUT_KERNEL(name, level, grouped, true)
   #include "cuda/kernels/hopper/b_presum_kernel/kernels.inc"
   #undef HOPPER_B_PRESUM_KERNEL

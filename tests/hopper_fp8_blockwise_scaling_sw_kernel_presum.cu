@@ -16,6 +16,60 @@ TEST_P(Fp8HopperBlockwiseScalingSwKernelPresumTest, SequentialMatchesReference) 
                                 ElementA, ElementB, ElementC>(GetParam());
 }
 
+TEST_P(Fp8HopperBlockwiseScalingSwKernelPresumTest, GlobalPresum256TmaReduceMatchesReference) {
+  using Gemm = HopperFp8GlobalPresumCooperative256<true, ScheduleStrassenGroups1, cutlass::layout::RowMajor>;
+  strassen_tests::run_gtest_case<Gemm, ElementA, ElementB, ElementC>(GetParam());
+}
+
+TEST_P(Fp8HopperBlockwiseScalingSwKernelPresumTest, GlobalPresum256TmaReduceTnnMatchesReference) {
+  using Gemm = HopperFp8GlobalPresumCooperative256<true, ScheduleStrassenGroups1, cutlass::layout::ColumnMajor>;
+  strassen_tests::run_gtest_case<Gemm, ElementA, ElementB, ElementC>(GetParam());
+}
+
+TEST_P(Fp8HopperBlockwiseScalingSwKernelPresumTest, GlobalPresum256SeqTntMatchesReference) {
+  using Gemm = HopperFp8GlobalPresumCooperative256<false, ScheduleStrassenGroups1, cutlass::layout::RowMajor>;
+  strassen_tests::run_gtest_case<Gemm, ElementA, ElementB, ElementC>(GetParam());
+}
+
+TEST_P(Fp8HopperBlockwiseScalingSwKernelPresumTest, GlobalPresum256SeqTnnMatchesReference) {
+  using Gemm = HopperFp8GlobalPresumCooperative256<false, ScheduleStrassenGroups1, cutlass::layout::ColumnMajor>;
+  strassen_tests::run_gtest_case<Gemm, ElementA, ElementB, ElementC>(GetParam());
+}
+
+TEST_P(Fp8HopperBlockwiseScalingSwKernelPresumTest, GlobalPresum256ParTntMatchesReference) {
+  using Gemm = HopperFp8GlobalPresumCooperative256<false, ScheduleStrassenGroupsPar, cutlass::layout::RowMajor>;
+  strassen_tests::run_gtest_case<Gemm, ElementA, ElementB, ElementC>(GetParam());
+}
+
+TEST_P(Fp8HopperBlockwiseScalingSwKernelPresumTest, GlobalPresum256ParTnnMatchesReference) {
+  using Gemm = HopperFp8GlobalPresumCooperative256<false, ScheduleStrassenGroupsPar, cutlass::layout::ColumnMajor>;
+  strassen_tests::run_gtest_case<Gemm, ElementA, ElementB, ElementC>(GetParam());
+}
+
+TEST_P(Fp8HopperBlockwiseScalingSwKernelPresumTest, GlobalPresum256TmaReduceParTntMatchesReference) {
+  using Gemm = HopperFp8GlobalPresumCooperative256<true, ScheduleStrassenGroupsPar, cutlass::layout::RowMajor>;
+  strassen_tests::run_gtest_case<Gemm, ElementA, ElementB, ElementC>(GetParam());
+}
+
+TEST_P(Fp8HopperBlockwiseScalingSwKernelPresumTest, GlobalPresum256TmaReduceParTnnMatchesReference) {
+  using Gemm = HopperFp8GlobalPresumCooperative256<true, ScheduleStrassenGroupsPar, cutlass::layout::ColumnMajor>;
+  strassen_tests::run_gtest_case<Gemm, ElementA, ElementB, ElementC>(GetParam());
+}
+
+TEST_P(Fp8HopperBlockwiseScalingSwKernelPresumTest, GlobalPresum128TmaReduceParTnn2x1MatchesReference) {
+  using Gemm = HopperFp8BlockwiseScalingSwKernelPresumCooperativeMaxFusionForReduce<
+      true, ScheduleStrassenGroupsPar, cutlass::layout::ColumnMajor, ClusterShape2x1>;
+  static_assert(cute::is_same_v<Gemm::GemmKernel::ClusterShape, cute::Shape<cute::_2, cute::_1, cute::_1>>);
+  strassen_tests::run_gtest_case<Gemm, ElementA, ElementB, ElementC>(GetParam());
+}
+
+TEST_P(Fp8HopperBlockwiseScalingSwKernelPresumTest, GlobalPresum256SeqTnt2x1MatchesReference) {
+  using Gemm = HopperFp8GlobalPresumCooperative256<
+      false, ScheduleStrassenGroups1, cutlass::layout::RowMajor, ClusterShape2x1>;
+  static_assert(cute::is_same_v<Gemm::GemmKernel::ClusterShape, cute::Shape<cute::_2, cute::_1, cute::_1>>);
+  strassen_tests::run_gtest_case<Gemm, ElementA, ElementB, ElementC>(GetParam());
+}
+
 // TEST_P(Fp8HopperBlockwiseScalingSwKernelPresumTest, ParallelMatchesReference) {
 //   strassen_tests::run_gtest_case<HopperFp8BlockwiseScalingSwKernelPresumCooperativeMaxFusion_4x128_4x128_OptNo_1x2_Par,
 //                                 ElementA, ElementB, ElementC>(GetParam());

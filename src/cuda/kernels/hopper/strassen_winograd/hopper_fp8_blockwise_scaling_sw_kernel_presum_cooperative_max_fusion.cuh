@@ -39,7 +39,8 @@ using OperatorClass = cutlass::arch::OpClassTensorOp;
 using ProblemShape = Shape<int,int,int>;
 using TileShape = Shape<_128,_128,_128>;
 using ClusterShape = Shape<_1,_2,_1>;
-const uint StageCountTypeM0 = 6;
+using ClusterShape2x1 = Shape<_2,_1,_1>;
+const uint StageCountTypeM0 = 5;
 const uint StageCountTypeM2M6 = 5;
 const uint StageCountTypeM4M5 = 5;
 using KernelSchedule = cutlass::gemm::KernelTmaWarpSpecializedCooperativeFP8BlockScaledAccum;
@@ -53,18 +54,20 @@ using AllPresumsM0 = AllPresums<PresumGlobalKernel, PresumGlobalKernel, PresumGl
 using AllPresumsM1To6 = AllPresums<PresumAvailable, PresumAvailable, PresumAvailable, PresumAvailable,
                                    PresumAvailable, PresumAvailable, PresumAvailable, PresumAvailable>;
 
-template <bool UseTmaReduce>
-using StrassenGroupsForReduce = StrassenLevel1Groups<StrassenPresum<1, 0, TileShape, AllPresumsM0>,
-    StrassenLevel1MiGroup<1, 0, TileShape, ClusterShape, StageCountTypeM0,
+template <bool UseTmaReduce, typename Tile = TileShape, int StageM0 = StageCountTypeM0,
+          int StageM2M6 = StageCountTypeM2M6, int StageM4M5 = StageCountTypeM4M5,
+          typename Cluster = ClusterShape>
+using StrassenGroupsForReduce = StrassenLevel1Groups<StrassenPresum<1, 0, Tile, AllPresumsM0>,
+    StrassenLevel1MiGroup<1, 0, Tile, Cluster, StageM0,
         RWMTypes<>,
         RWCTypes<CUW<1, LayoutInterim, LayoutNone, Expr<Plus<0>>>,
                  CUW<0, LayoutFinal, LayoutNone, Expr<Plus<1>>>>,
         AllPresumsM0, 0, 0, 1>,
-    StrassenLevel1M1Group<1, 0, TileShape, ClusterShape, StageCountTypeM0,
+    StrassenLevel1M1Group<1, 0, Tile, Cluster, StageM0,
         RWMTypes<>,
         RWCTypes<CUW<0, LayoutFinal, LayoutNone, Expr<Plus<1>>, Expr<Plus<1, MemGlobal, LayoutInterim1D>>>>,
         AllPresumsM0>,
-    StrassenLevel1MiGroup<1, 0, TileShape, ClusterShape, StageCountTypeM2M6,
+    StrassenLevel1MiGroup<1, 0, Tile, Cluster, StageM2M6,
         RWMTypes<>,
         conditional_t<UseTmaReduce,
             RWCTypes<CUW<1, LayoutFinal, LayoutNone, Expr<Plus<2>>, Expr<Plus<1, MemGlobal, LayoutInterim>>>,
@@ -74,11 +77,11 @@ using StrassenGroupsForReduce = StrassenLevel1Groups<StrassenPresum<1, 0, TileSh
                      CUW<2, LayoutInterim, LayoutNone, Expr<Plus<3>>>,
                      CUW<2, LayoutFinal, LayoutNone, Expr<Neg<6>>>>>,
         AllPresumsM1To6, 0, 2, 3, 6>,
-    StrassenLevel1M3Group<1, 0, TileShape, ClusterShape, StageCountTypeM2M6,
+    StrassenLevel1M3Group<1, 0, Tile, Cluster, StageM2M6,
         RWMTypes<>,
         RWCTypes<CUW<2, LayoutNone, LayoutInterim1D, Expr<Plus<3>>, Expr<Plus<1, MemGlobal, LayoutInterim1D>>>>,
         AllPresumsM1To6>,
-    StrassenLevel1MiGroup<1, 0, TileShape, ClusterShape, StageCountTypeM4M5,
+    StrassenLevel1MiGroup<1, 0, Tile, Cluster, StageM4M5,
         RWMTypes<>,
         conditional_t<UseTmaReduce,
             RWCTypes<CUW<3, LayoutFinal, LayoutNone, Expr<Plus<4>>, Expr<Plus<3, MemGlobal, LayoutFinal>>>,
@@ -86,12 +89,12 @@ using StrassenGroupsForReduce = StrassenLevel1Groups<StrassenPresum<1, 0, TileSh
             RWCTypes<CUW<3, LayoutFinal, LayoutNone, Expr<Plus<4>>, Expr<Plus<2, MemGlobal, LayoutInterim>>>,
                      CUW<1, LayoutFinal, LayoutNone, Expr<Plus<5>>, Expr<Plus<1, MemGlobal, LayoutInterim>>>>>,
         AllPresumsM1To6, 0, 4, 5>,
-    StrassenLevel1M5Group<1, 0, TileShape, ClusterShape, StageCountTypeM4M5,
+    StrassenLevel1M5Group<1, 0, Tile, Cluster, StageM4M5,
         RWMTypes<>,
         RWCTypes<CUW<1, LayoutFinal, LayoutNone, Expr<Plus<5>>, Expr<Plus<1, MemGlobal, LayoutInterim1D>,
                      Plus<0, MemGlobal, LayoutInterim1D>>>>,
         AllPresumsM1To6>,
-    StrassenLevel1M6Group<1, 0, TileShape, ClusterShape, StageCountTypeM2M6,
+    StrassenLevel1M6Group<1, 0, Tile, Cluster, StageM2M6,
         RWMTypes<>,
         RWCTypes<CUW<2, LayoutFinal, LayoutNone, Expr<Neg<6>>, Expr<Plus<2, MemGlobal, LayoutInterim1D>>>>,
         AllPresumsM1To6>>;
@@ -104,20 +107,29 @@ using ScheduleStrassenGroupsPar = ScheduleStrassenGroups<
     ParallelMiGroups<KernelSchedule, EpilogueSchedule, false,
         FusedMiGroup<7, 0>, FusedMiGroup<7, 2>, FusedMiGroup<7, 4>>>;
 
-template <bool UseTmaReduce, typename Schedule = ScheduleStrassenGroups1, typename LayoutCD_ = LayoutC>
+template <bool UseTmaReduce, typename Schedule = ScheduleStrassenGroups1, typename LayoutCD_ = LayoutC,
+          typename Cluster = ClusterShape, typename Tile = TileShape, int StageM0 = StageCountTypeM0,
+          int StageM2M6 = StageCountTypeM2M6, int StageM4M5 = StageCountTypeM4M5,
+          typename PresumTile = Shape<_4,_128>, typename SubLayout = SubMatLayoutA>
 using StrassenGemmKernelsForReduce = cutlass::gemm::device::StrassenGemmKernels<
-    StrassenGroupsForReduce<UseTmaReduce>, Schedule,
+    StrassenGroupsForReduce<UseTmaReduce, Tile, StageM0, StageM2M6, StageM4M5, Cluster>, Schedule,
     ProblemShape, ArchTag, OperatorClass,
-    ElementA, cute::tuple<LayoutA, LayoutSFA>, SubMatLayoutA,
-    ElementB, cute::tuple<LayoutB, LayoutSFB>, SubMatLayoutB,
+    ElementA, cute::tuple<LayoutA, LayoutSFA>, SubLayout,
+    ElementB, cute::tuple<LayoutB, LayoutSFB>, SubLayout,
     ElementC, LayoutCD_, cutlass::layout::OriginalLayout,
-    ElementAccumulator, ClusterShape, cute::Int<StageCountTypeM0>,
-    Shape<_4,_128>, Shape<_4,_128>, cutlass::gemm::device::PresumOpt<>,
+    ElementAccumulator, Cluster, cute::Int<StageM0>,
+    PresumTile, PresumTile, cutlass::gemm::device::PresumOpt<>,
     AlignmentA, AlignmentB, AlignmentC, ElementD>;
 
-template <bool UseTmaReduce, typename Schedule = ScheduleStrassenGroups1, typename LayoutCD_ = LayoutC>
+template <bool UseTmaReduce, typename Schedule = ScheduleStrassenGroups1, typename LayoutCD_ = LayoutC,
+          typename Cluster = ClusterShape>
 using HopperFp8BlockwiseScalingSwKernelPresumCooperativeMaxFusionForReduce =
-    cutlass::gemm::device::StrassenGemmUniversalAdapter<StrassenGemmKernelsForReduce<UseTmaReduce, Schedule, LayoutCD_>>;
+    cutlass::gemm::device::StrassenGemmUniversalAdapter<StrassenGemmKernelsForReduce<UseTmaReduce, Schedule, LayoutCD_, Cluster>>;
+
+template <bool UseTmaReduce, typename Schedule, typename LayoutCD_, typename Cluster = ClusterShape>
+using HopperFp8GlobalPresumCooperative256 = cutlass::gemm::device::StrassenGemmUniversalAdapter<
+    StrassenGemmKernelsForReduce<UseTmaReduce, Schedule, LayoutCD_, Cluster, Shape<_256,_128,_128>,
+                                 3, 3, 3, Shape<_16,_128>, cutlass::layout::OriginalLayout>>;
 
 using HopperFp8BlockwiseScalingSwKernelPresumCooperativeMaxFusion_4x128_4x128_OptNo_1x2 =
     HopperFp8BlockwiseScalingSwKernelPresumCooperativeMaxFusionForReduce<false>;

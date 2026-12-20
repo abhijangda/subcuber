@@ -3,3 +3,12 @@
 
 using Gemm = HopperFp8BlockwiseScalingCutlass128x128Cooperative<cutlass::layout::ColumnMajor>;
 STRASSEN_RUNNER_EXPORT_FP8_BLOCKWISE_CUTLASS3(run_hopper_fp8_blockwise_scaling_cutlass_128x128_cooperative_1x2_TNN, Gemm, Gemm::ScaleConfig)
+
+using Gemm256 = HopperFp8BlockwiseScalingCutlass256x128Cooperative<cutlass::layout::ColumnMajor>;
+STRASSEN_RUNNER_EXPORT_FP8_BLOCKWISE_CUTLASS3(run_hopper_fp8_blockwise_scaling_cutlass_256x128_cooperative_1x2_TNN, Gemm256, Gemm256::ScaleConfig)
+
+using Gemm128_2x1 = HopperFp8BlockwiseScalingCutlassCooperative2x1<cutlass::layout::ColumnMajor, 128>;
+STRASSEN_RUNNER_EXPORT_FP8_BLOCKWISE_CUTLASS3(run_hopper_fp8_blockwise_scaling_cutlass_128x128_cooperative_2x1_TNN, Gemm128_2x1, Gemm128_2x1::ScaleConfig)
+
+using Gemm256_2x1 = HopperFp8BlockwiseScalingCutlassCooperative2x1<cutlass::layout::ColumnMajor, 256>;
+STRASSEN_RUNNER_EXPORT_FP8_BLOCKWISE_CUTLASS3(run_hopper_fp8_blockwise_scaling_cutlass_256x128_cooperative_2x1_TNN, Gemm256_2x1, Gemm256_2x1::ScaleConfig)

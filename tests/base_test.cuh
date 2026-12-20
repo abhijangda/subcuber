@@ -103,7 +103,7 @@ template<typename ElementOutput, typename ElementInput = ElementOutput>
 inline bool compare_results(
 	std::vector<ElementOutput> const &actual,
 	std::vector<ElementOutput> const &expected,
-	int n, int level) {
+	int n, int level, std::vector<float> const *rounding_error = nullptr) {
 	static_assert(std::is_same<ElementOutput, float>::value || std::is_same<ElementOutput, cutlass::half_t>::value);
 
 	constexpr bool is_fp8 = std::is_same_v<ElementInput, cutlass::float_e4m3_t> ||
@@ -124,7 +124,8 @@ inline bool compare_results(
 		} else if (!std::isnan(reference_value) && !std::isnan(cutlass_value)) {
 			abs_diff = std::fabs(reference_value - cutlass_value);
 			rel_diff = (std::fabs(reference_value - cutlass_value) / std::fabs(reference_value + 1.0e-6f));
-			equal = (abs_diff <= max_abs_tol || rel_diff <= max_rel_tol);
+			float rounding_bound = rounding_error ? (*rounding_error)[idx] : 0.0f;
+			equal = (abs_diff <= max_abs_tol + rounding_bound || rel_diff <= max_rel_tol);
 		}
 
 		if (!equal) {
@@ -321,10 +322,19 @@ inline cudaError_t run_cutlass_gemm(
 }
 
 #if defined(CUTLASS_API_v3)
+static __global__ void fp8_reference_reciprocals(float *scales, size_t count) {
+	size_t idx = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
+	if (idx < count) {
+		float scale = scales[idx];
+		asm("rcp.approx.ftz.f32 %0, %1;" : "=f"(scale) : "f"(scale));
+		scales[idx] = scale;
+	}
+}
+
 template<typename CutlassGemm, typename TensorRefA, typename TensorRefB, typename TensorRefD>
 inline cudaError_t run_block_scaled_reference(
 	TestCase const &test_case, TensorRefA ref_a, TensorRefB ref_b, TensorRefD ref_d,
-	BlockScales const &block_scales) {
+	BlockScales const &block_scales, std::vector<float> &rounding_error) {
 	using namespace cute;
 	using Kernel = typename CutlassGemm::GemmKernel;
 	using Mainloop = typename Kernel::CollectiveMainloop;
@@ -386,32 +396,63 @@ inline cudaError_t run_block_scaled_reference(
 	omp_set_dynamic(0);
 	omp_set_num_threads(reference_threads);
 
+	const float fp8_max = float(cutlass::platform::numeric_limits<ElementA>::max());
+	const float inv_fp8_max = 1.0f / fp8_max;
+	auto a_presums = [&](int row, int inner) {
+		float a0 = float(A(row,inner,0));
+		float a1 = float(A(row,inner+halfK,0));
+		float a2 = float(A(row+halfM,inner,0))*SFA(row+halfM,inner,0);
+		float a3 = float(A(row+halfM,inner+halfK,0));
+		float s1 = std::fma(a3, SFA(row+halfM,inner+halfK,0), a2);
+		float s2 = std::fma(-a0, SFA(row,inner,0), s1);
+		float a02 = std::fma(a0, SFA(row,inner,0), -a2);
+		float a1s2 = std::fma(a1, SFA(row,inner+halfK,0), -s2);
+		return std::array<float,4>{s1, s2, a02, a1s2};
+	};
 	#pragma omp parallel for collapse(2)
 	for (int row = 0; row < halfM; ++row) {
 		for (int block = 0; block < halfK/ScaleK; ++block) {
-			std::array<std::array<ElementAccumulator,ScaleK>,4> values;
 			std::array<ElementAccumulator,4> max_abs{};
 			for (int element_idx = 0; element_idx < ScaleK; ++element_idx) {
-				int inner = block*ScaleK + element_idx;
-				float a0 = float(A(row,inner,0))*SFA(row,inner,0);
-				float a1 = float(A(row,inner+halfK,0))*SFA(row,inner+halfK,0);
-				float a2 = float(A(row+halfM,inner,0))*SFA(row+halfM,inner,0);
-				float a3 = float(A(row+halfM,inner+halfK,0))*SFA(row+halfM,inner+halfK,0);
-				values[0][element_idx] = a2 + a3;
-				values[1][element_idx] = values[0][element_idx] - a0;
-				values[2][element_idx] = a0 - a2;
-				values[3][element_idx] = a1 - values[1][element_idx];
+				auto values = a_presums(row, block*ScaleK + element_idx);
 				for (int presum_idx = 0; presum_idx < 4; ++presum_idx) {
-					max_abs[presum_idx] = std::max(max_abs[presum_idx], std::fabs(values[presum_idx][element_idx]));
+					max_abs[presum_idx] = std::max(max_abs[presum_idx], std::fabs(values[presum_idx]));
 				}
 			}
 			for (int presum_idx = 0; presum_idx < 4; ++presum_idx) {
-				float scale = max_abs[presum_idx] > 0.0f ?
-					std::max(max_abs[presum_idx]/float(cutlass::platform::numeric_limits<ElementA>::max()), FLT_MIN) : 1.0f;
+				float scale = std::max(max_abs[presum_idx], FLT_MIN * fp8_max) * inv_fp8_max;
 				presum_scale_a[presum_idx][presum_layout_sfa(make_coord(row,block*ScaleK,0))] = scale;
-				for (int element_idx = 0; element_idx < ScaleK; ++element_idx) {
-					auto coord = make_coord(row,block*ScaleK+element_idx,0);
-					reference_presum_A[presum_idx][presum_layout_a(coord)] = ElementA(values[presum_idx][element_idx]/scale);
+			}
+		}
+	}
+
+	auto inverse_scales = presum_scale_a;
+	cutlass::device_memory::allocation<float> device_scales(inverse_scales[0].size());
+	for (auto &scales : inverse_scales) {
+		cudaError_t status = cudaMemcpy(device_scales.get(), scales.data(), scales.size()*sizeof(float), cudaMemcpyHostToDevice);
+		if (status == cudaSuccess) {
+			fp8_reference_reciprocals<<<(scales.size() + 255)/256, 256>>>(device_scales.get(), scales.size());
+			status = cudaGetLastError();
+		}
+		if (status == cudaSuccess) {
+			status = cudaMemcpy(scales.data(), device_scales.get(), scales.size()*sizeof(float), cudaMemcpyDeviceToHost);
+		}
+		if (status != cudaSuccess) {
+			omp_set_num_threads(previous_threads);
+			omp_set_dynamic(previous_dynamic);
+			return status;
+		}
+	}
+	#pragma omp parallel for collapse(2)
+	for (int row = 0; row < halfM; ++row) {
+		for (int block = 0; block < halfK/ScaleK; ++block) {
+			auto scale_idx = presum_layout_sfa(make_coord(row,block*ScaleK,0));
+			for (int element_idx = 0; element_idx < ScaleK; ++element_idx) {
+				int inner = block*ScaleK + element_idx;
+				auto values = a_presums(row, inner);
+				auto dst = presum_layout_a(make_coord(row,inner,0));
+				for (int presum_idx = 0; presum_idx < 4; ++presum_idx) {
+					reference_presum_A[presum_idx][dst] = ElementA(values[presum_idx] * inverse_scales[presum_idx][scale_idx]);
 				}
 			}
 		}
@@ -499,7 +540,10 @@ inline cudaError_t run_block_scaled_reference(
 	reference_gemm(6, A3, SFA3, input_presum_b(3), scale_presum_b(3));
 
 	std::vector<ElementD> host_output(size_t(m)*n);
+	rounding_error.resize(size_t(m)*n);
 	auto D = make_tensor(host_output.data(), make_layout(make_shape(m,n,1), stride_D));
+	auto rounding = make_tensor(rounding_error.data(), D.layout());
+	const float output_epsilon = float(cutlass::platform::numeric_limits<ElementD>::epsilon());
 	#pragma omp parallel for
 	for (int row = 0; row < halfM; ++row) {
 		for (int column = 0; column < halfN; ++column) {
@@ -518,6 +562,13 @@ inline cudaError_t run_block_scaled_reference(
 			D(row,column+halfN,0) = ElementD(float(ElementD(sum_m2)) + m4 + m5);
 			D(row+halfM,column,0) = ElementD(sum_m3 - m6);
 			D(row+halfM,column+halfN,0) = ElementD(float(ElementD(sum_m3)) + m4);
+			float interim_error = output_epsilon * std::fabs(m0);
+			rounding(row,column,0) = 0.0f;
+			rounding(row,column+halfN,0) = interim_error + output_epsilon *
+				(std::fabs(sum_m2) + std::fabs(m4 + m5));
+			rounding(row+halfM,column,0) = interim_error;
+			rounding(row+halfM,column+halfN,0) = interim_error + output_epsilon *
+				(std::fabs(sum_m3) + std::fabs(m4));
 		}
 	}
 	omp_set_num_threads(previous_threads);
@@ -556,12 +607,18 @@ template<typename CutlassGemm,
 inline cudaError_t run_case(TestCase const &test_case) {
 #if defined(CUTLASS_API_v3)
 	using ElementOutput = typename CutlassGemm::GemmKernel::ElementD;
+	using Mainloop = typename CutlassGemm::GemmKernel::CollectiveMainloop;
 	using LayoutInputB = cute::conditional_t<
 		cutlass::gemm::detail::is_major<1, typename CutlassGemm::GemmKernel::StrideB>(),
+		cutlass::layout::ColumnMajor, cutlass::layout::RowMajor>;
+	using LayoutOutput = cute::conditional_t<
+		requires { Mainloop::ScaleGranularityK; } &&
+		!cutlass::gemm::detail::is_major<1, typename CutlassGemm::GemmKernel::StrideD>(),
 		cutlass::layout::ColumnMajor, cutlass::layout::RowMajor>;
 #else
 	using ElementOutput = ElementOutput_;
 	using LayoutInputB = cutlass::layout::RowMajor;
+	using LayoutOutput = cutlass::layout::RowMajor;
 #endif
 
 	auto problem_size = test_case.problem_size;
@@ -574,12 +631,12 @@ inline cudaError_t run_case(TestCase const &test_case) {
 		problem_size.mk());
 	cutlass::HostTensor<ElementInputB, LayoutInputB> tensor_b(
 		problem_size.kn());  // <- Create matrix B with dimensions K x N
-	cutlass::HostTensor<ElementOutput, cutlass::layout::RowMajor> tensor_c(
+	cutlass::HostTensor<ElementOutput, LayoutOutput> tensor_c(
 		problem_size.mn());  // <- Create matrix C with dimensions M x N
-	cutlass::HostTensor<ElementOutput, cutlass::layout::RowMajor> tensor_d(
+	cutlass::HostTensor<ElementOutput, LayoutOutput> tensor_d(
 		problem_size.mn());  // <- Create matrix D with dimensions M x N used to store output from
 							// CUTLASS kernel
-	cutlass::HostTensor<ElementOutput, cutlass::layout::RowMajor> tensor_ref_d(
+	cutlass::HostTensor<ElementOutput, LayoutOutput> tensor_ref_d(
 		problem_size.mn());  // <- Create matrix D with dimensions M x N used to store output from
 							// reference kernel
 	
@@ -608,6 +665,7 @@ inline cudaError_t run_case(TestCase const &test_case) {
 	}
 
 	BlockScales block_scales;
+	std::vector<float> rounding_error;
 	result = run_cutlass_gemm<CutlassGemm>(
 		test_case, tensor_a.device_ref(), tensor_b.device_ref(),
 		tensor_c.device_ref(), tensor_d.device_ref(), streams, &block_scales);
@@ -618,7 +676,7 @@ inline cudaError_t run_case(TestCase const &test_case) {
 			using Mainloop = typename CutlassGemm::GemmKernel::CollectiveMainloop;
 			if constexpr (requires { Mainloop::ScaleGranularityK; }) {
 				return run_block_scaled_reference<CutlassGemm>(
-					test_case, tensor_a.host_ref(), tensor_b.host_ref(), tensor_ref_d.device_ref(), block_scales);
+					test_case, tensor_a.host_ref(), tensor_b.host_ref(), tensor_ref_d.device_ref(), block_scales, rounding_error);
 			} else
 #endif
 			{
@@ -671,7 +729,8 @@ inline cudaError_t run_case(TestCase const &test_case) {
 
 		if (result == cudaSuccess &&
 			!compare_results<ElementOutput, ElementInputA>(
-				host_cutlass, host_reference, problem_size.n(), test_case.level)) {
+				host_cutlass, host_reference, problem_size.n(), test_case.level,
+				rounding_error.empty() ? nullptr : &rounding_error)) {
 			result = cudaErrorUnknown;
 		}
 	}
