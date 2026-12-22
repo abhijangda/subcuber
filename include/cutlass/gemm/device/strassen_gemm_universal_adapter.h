@@ -1487,6 +1487,25 @@ public:
   //   return run(args, workspace, stream, cuda_adapter, launch_with_pdl);
   // }
 
+  Status run_presums(cudaStream_t stream) {
+    if (paramsM0_.run <= 1 && (StrassenGroups::PresumGroup::AllPresums::APresumComputeLoads(PresumGlobalKernel).numAccess() > 0 ||
+        StrassenGroups::PresumGroup::AllPresums::BPresumComputeLoads(PresumGlobalKernel).numAccess() > 0)) {
+      auto problems = get_vector_of_problems(paramsM0_);
+      for (int problem_idx = 0; problem_idx < problems.size(); problem_idx++) {
+        auto const& problem = problems[problem_idx];
+        dim3 grid = {uint((cute::get<1>(problem)/2)/GemmKernelM0::Mma::PresumShape::kN),
+                     uint((cute::get<0>(problem)/2)/GemmKernelM0::Mma::PresumShape::kM),
+                     1};
+        KernelPresumGlobalCompute<typename StrassenGroups::PresumGroup, GemmKernelM0, 128><<<grid, 128, 0, stream>>>(paramsM0_, problem_idx);
+        auto result = cudaDeviceSynchronize();
+        if (result != cudaSuccess)
+        {printf("Error at %d: %s\n", __LINE__, cudaGetErrorString(result)); return Status::kErrorInternal;}
+      }
+      paramsM0_.run += 1;
+    }
+    return Status::kSuccess;
+  }
+
   /// Overload that allows a user to re-launch the   same kernel without updating internal params struct.
   Status
   run(
@@ -1521,23 +1540,8 @@ public:
                                               GemmKernelM0, GemmKernelM1, GemmKernelM2, GemmKernelM3,
                                               GemmKernelM4, GemmKernelM5, GemmKernelM6>;
 
-    Status result = Status::kSuccess;
-    if (paramsM0_.run <= 1 && (StrassenGroups::PresumGroup::AllPresums::APresumComputeLoads(PresumGlobalKernel).numAccess() > 0 ||
-        StrassenGroups::PresumGroup::AllPresums::BPresumComputeLoads(PresumGlobalKernel).numAccess() > 0)) {
-      //TODO: Add a swizzle?
-      auto problems = get_vector_of_problems(paramsM0_);
-      for (int problem_idx = 0; problem_idx < problems.size(); problem_idx++) {
-        auto const& problem = problems[problem_idx];
-        dim3 grid = {uint((cute::get<1>(problem)/2)/GemmKernelM0::Mma::PresumShape::kN),
-                     uint((cute::get<0>(problem)/2)/GemmKernelM0::Mma::PresumShape::kM),
-                     1};
-        KernelPresumGlobalCompute<typename StrassenGroups::PresumGroup, GemmKernelM0, 128><<<grid, 128, 0, streams[0]>>>(paramsM0_, problem_idx);
-        auto result = cudaDeviceSynchronize();
-        if (result != cudaSuccess)
-        {printf("Error at %d: %s\n", __LINE__, cudaGetErrorString(result)); return Status::kErrorInternal;}
-      }
-      paramsM0_.run += 1;
-    }
+    Status result = run_presums(streams[0]);
+    if (result != Status::kSuccess) return result;
 
     char* only_m = getenv("ONLY_M");
     int valid_ms[] = {1,1,1,1,1,1,1};

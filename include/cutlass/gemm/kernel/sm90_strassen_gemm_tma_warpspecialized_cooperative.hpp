@@ -752,9 +752,18 @@ public:
     auto load_inputs = collective_mainloop.get_inputs(all_inputs);
     auto load_inputs2 = collective_mainloop.get_inputs(all_inputs, 1);
     auto load_inputs3 = collective_mainloop.get_inputs(all_inputs, 2);
+    auto load_inputs4 = collective_mainloop.get_inputs(all_inputs, 3);
+    auto load_inputs5 = collective_mainloop.get_inputs(all_inputs, 4);
+    auto load_inputs6 = collective_mainloop.get_inputs(all_inputs, 5);
+    auto load_inputs7 = collective_mainloop.get_inputs(all_inputs, 6);
+
     auto strassen_layout_inputs = collective_mainloop.get_strassen_layout_inputs(0);
     auto strassen_layout_inputs2 = collective_mainloop.get_strassen_layout_inputs(1);
     auto strassen_layout_inputs3 = collective_mainloop.get_strassen_layout_inputs(2);
+    auto strassen_layout_inputs4 = collective_mainloop.get_strassen_layout_inputs(3);
+    auto strassen_layout_inputs5 = collective_mainloop.get_strassen_layout_inputs(4);
+    auto strassen_layout_inputs6 = collective_mainloop.get_strassen_layout_inputs(5);
+    auto strassen_layout_inputs7 = collective_mainloop.get_strassen_layout_inputs(6);
 
     static_assert(cute::tuple_size_v<decltype(load_inputs)> >= 2, "Output of load_init must have at least two elements (A, B)");
 
@@ -850,14 +859,32 @@ public:
               auto load_k_tile_iter = cute::make_coord_iterator(shape<3>(gA_mkl));
               load_k_tile_iter.coord += (is_fused && !CollectiveMainloop::IsStrassenLayout && load_sub_m_idx == 1) ? k_tile_count : 0;
 
+              auto get_load_inputs = [&] (int load_sub_m_idx) {
+                if (load_sub_m_idx == 1) return load_inputs2;
+                if (load_sub_m_idx == 2) return load_inputs3;
+                if (load_sub_m_idx == 3) return load_inputs4;
+                if (load_sub_m_idx == 4) return load_inputs5;
+                if (load_sub_m_idx == 5) return load_inputs6;
+                if (load_sub_m_idx == 6) return load_inputs7;
+                return load_inputs;
+              };
+
+              auto get_strassen_layout_inputs = [&] (int load_sub_m_idx) {
+                if (load_sub_m_idx == 1) return strassen_layout_inputs2;
+                if (load_sub_m_idx == 2) return strassen_layout_inputs3;
+                if (load_sub_m_idx == 3) return strassen_layout_inputs4;
+                if (load_sub_m_idx == 4) return strassen_layout_inputs5;
+                if (load_sub_m_idx == 5) return strassen_layout_inputs6;
+                if (load_sub_m_idx == 6) return strassen_layout_inputs7;
+                return strassen_layout_inputs;
+              };
+
               collective_mainloop.load(
                 params.mainloop, problem_shape_MNKL,
                 mainloop_pipeline,
                 mainloop_pipe_producer_state,
-                ((is_fused && !CollectiveMainloop::IsStrassenLayout) || (load_sub_m_idx == 0)) ? load_inputs :
-                  ((load_sub_m_idx == 1) ? load_inputs2 : load_inputs3),
-                ((is_fused && !CollectiveMainloop::IsStrassenLayout) || load_sub_m_idx == 0) ? strassen_layout_inputs :
-                  ((load_sub_m_idx == 1) ? strassen_layout_inputs2 : strassen_layout_inputs3),
+                ((is_fused && !CollectiveMainloop::IsStrassenLayout) || (load_sub_m_idx == 0)) ? load_inputs : (get_load_inputs(load_sub_m_idx)),
+                ((is_fused && !CollectiveMainloop::IsStrassenLayout) || load_sub_m_idx == 0) ? strassen_layout_inputs : (get_strassen_layout_inputs(load_sub_m_idx)),
                 load_blk_coord, load_sub_m_idx,
                 load_k_tile_iter, k_tile_count,
                 lane_idx,
@@ -869,10 +896,9 @@ public:
               mainloop_pipe_producer_state.advance(k_tile_count);
             };
 
-            load_work_tile(work_tile_info, 0);
-            load_work_tile(work_tile_info, 1);
-            if (StrassenMiGroup::numMs() == 3) {
-              load_work_tile(work_tile_info, 2);
+            #pragma unroll (StrassenMiGroup::numMs() == 0 ? 1 : StrassenMiGroup::numMs())
+            for (int sub = 0; sub < StrassenMiGroup::numMs(); sub++) {
+              load_work_tile(work_tile_info, sub);
             }
           } else {
             collective_mainloop.load(
@@ -935,8 +961,7 @@ public:
                 params.mainloop,
                 mainloop_pipeline,
                 mainloop_pipe_producer_state,
-                (is_fused_auxiliary_k_load || load_sub_m_idx == 0) ? load_inputs :
-                  ((load_sub_m_idx == 1) ? load_inputs2 : load_inputs3),
+                is_fused_auxiliary_k_load ? load_inputs : collective_mainloop.get_inputs(all_inputs, load_sub_m_idx),
                 blk_coord, load_sub_m_idx,
                 load_k_tile_iter, k_tile_count,
                 lane_idx,
@@ -992,8 +1017,8 @@ public:
             auto blk_coord = make_coord(m_coord, n_coord, _, l_coord);
             bool any_global_dst_final = false;
 
-            #pragma unroll 4
-            for (int c = 0; c < 4; c++) {
+            CUTLASS_PRAGMA_UNROLL
+            for (int c = 0; c < RWCTypes::NumCUWs(); c++) {
               const MmaStrassen::PostsumOp postsum_global_dest = RWCTypes::PostsumGlobalDestByOutputIndex(c);
               const MmaStrassen::PostsumOp postsum_shared_dest = RWCTypes::PostsumSharedDestByOutputIndex(c);
 
@@ -1104,10 +1129,10 @@ public:
         /********/
         CollectiveEpilogue collective_epilogue(params.epilogue, epilogue_tensors);
  
-        if (sub_m_idx == 0 ||
-            (StrassenMiGroup::numMs() >= 2 && sub_m_idx == 1) ||
-            (StrassenMiGroup::numMs() >= 3 && sub_m_idx == 2)) {}
-        else CUTE_GCC_UNREACHABLE;
+        // if (sub_m_idx == 0 ||
+        //     (StrassenMiGroup::numMs() >= 2 && sub_m_idx == 1) ||
+        //     (StrassenMiGroup::numMs() >= 3 && sub_m_idx == 2)) {}
+        // else CUTE_GCC_UNREACHABLE;
 
         bool is_neg = false;
         bool has_global_src = false;
@@ -1115,10 +1140,16 @@ public:
         bool any_global_dst_final = false;
         bool any_global_dst_valid = false;
 
-        for (int c = 0; c < 4; c++) {
+        uint mi = StrassenMiGroup::getMi(sub_m_idx);
+        if constexpr (requires { params.mainloop.ptr_SFA; }) {
+          if (sub_m_idx == 0 || (StrassenMiGroup::hasAllM() && (mi == 2 || mi == 4))) {
+            clear(accumulators);
+          }
+        }
+        CUTLASS_PRAGMA_UNROLL
+        for (int c = 0; c < RWCTypes::NumCUWs(); c++) {
           const MmaStrassen::PostsumOp postsum_global_dest = RWCTypes::PostsumGlobalDestByOutputIndex(c);
           const MmaStrassen::PostsumOp postsum_shared_dest = RWCTypes::PostsumSharedDestByOutputIndex(c);
-          uint mi = StrassenMiGroup::getMi(sub_m_idx);
           int misign = RWCTypes::MiSignByOutputIndex(c, mi);
 
           if (misign == 0 || (!postsum_global_dest.valid())) continue;
@@ -1148,8 +1179,6 @@ public:
         const bool mi_can_load_C = StrassenMiGroup::getMi(sub_m_idx) != 0 &&
                  StrassenMiGroup::getMi(sub_m_idx) != 2 && StrassenMiGroup::getMi(sub_m_idx) != 3;
 
-        if (StrassenMiGroup::hasM2() && mma_thread_idx == 0 && m_coord == 0 && n_coord == 0)
-          MY_PRINTF("1089 %d : %d %d ; %d %d\n", sub_m_idx, m_coord, n_coord, any_global_dst_final, collective_epilogue.is_C_load_needed());
         if (!ReuseMainloopEpilogueStorage &&
             (has_global_src || (any_global_dst_final && collective_epilogue.is_C_load_needed() && mi_can_load_C))) {
           load_order_barrier.arrive();
@@ -1198,7 +1227,8 @@ public:
 
         }
         #endif
-
+        // if (mi <= 2 && mma_thread_idx == 0 && m_coord == 0 && n_coord == 0)
+          // MY_PRINTF("M%u : %d %d ; %f\n", mi, m_coord, n_coord, accumulators[0]);
         // Index of warp group within consumer warp groups
         int consumer_warp_group_idx = canonical_warp_group_idx() - NumLoadWarpGroups;
 

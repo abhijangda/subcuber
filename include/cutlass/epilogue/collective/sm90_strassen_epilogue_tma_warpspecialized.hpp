@@ -766,8 +766,8 @@ public:
     auto c0_ptr = c.data() + make_coord(0, 0, _);
     auto c0 = make_tensor(c0_ptr, c.layout());
 
-    #pragma unroll 4
-    for (int i = 0; i < 4; i++) {
+    CUTLASS_PRAGMA_UNROLL
+    for (int i = 0; i < RWCTypes::NumCUWs(); i++) {
       auto global_dest = RWCTypes::PostsumGlobalDestByOutputIndex(i);
       int sign_mi = RWCTypes::MiSignByOutputIndex(i, StrassenMiGroup::getMi(sub_m_idx));
       if (global_dest.valid() && global_dest.is_mem_global() &&
@@ -816,8 +816,8 @@ public:
     auto d0 = make_tensor(d0_ptr, d.layout());
     bool is_fused = StrassenMiGroup::hasM0() && StrassenMiGroup::hasM1();
     global_srcs[0] = MmaStrassen::PostsumOp(); global_srcs[1] = MmaStrassen::PostsumOp();
-    #pragma unroll 4
-    for (int i = 0; i < 4; i++) {
+    CUTLASS_PRAGMA_UNROLL
+    for (int i = 0; i < RWCTypes::NumCUWs(); i++) {
       auto global_dest = RWCTypes::PostsumGlobalDestByOutputIndex(i);
       int signMi = RWCTypes::MiSignByOutputIndex(i, StrassenMiGroup::getMi(sub_m_idx));
       const bool satisfy_layout = matrix_or_linear == true ? global_dest.is_layout_final() || global_dest.is_layout_interim_matrix() : global_dest.is_layout_interim_linear();
@@ -1420,7 +1420,7 @@ struct SM90_BULK_TMA_ADD_S2G
     using ElementCompute = cute::conditional_t<cute::is_void_v<ElementCompute_>,ElementAccumulator,ElementCompute_>;
     constexpr bool IsFusedM2M3M6 = StrassenMiGroup::hasM2() && StrassenMiGroup::hasM3() && StrassenMiGroup::hasM6();
     cute::Tensor<AccEngine,AccLayout> accumulators_copy = accumulators_ref;
-    cute::Tensor<AccEngine,AccLayout>& accumulators = IsFusedM4M5 ? accumulators_copy : accumulators_ref;
+    cute::Tensor<AccEngine,AccLayout>& accumulators = IsFusedM4M5 && !StrassenMiGroup::hasAllM() ? accumulators_copy : accumulators_ref;
     static_assert(is_rmem<AccEngine>::value, "Accumulator must be RF resident.");
     static_assert(rank(AccLayout{}) == 3, "Accumulator must be MMA-partitioned: (MMA,MMA_M,MMA_N)");
     static_assert(rank(ProblemShapeMNKL{}) == 4, "ProblemShapeMNKL must be rank 4");
