@@ -1333,7 +1333,8 @@ public:
             is_neg = misign == -1;
         }
 
-         if (is_neg)
+        if constexpr (!(requires { params.mainloop.ptr_SFA; }))
+          if (is_neg)
             for (int i = 0; i < accumulators.size(); i++)
               accumulators[i] = -1 * accumulators[i];
 
@@ -1345,6 +1346,7 @@ public:
             accumulators,
             k_tile_count,
             warp_group_thread_idx,
+            is_neg,
             shared_storage.tensors.mainloop,
             shared_storage.tensors.extra_storage.presum_tensors,
             params.mainloop
@@ -1357,6 +1359,7 @@ public:
             accumulators,
             k_tile_count,
             warp_group_thread_idx,
+            is_neg,
             shared_storage.tensors.mainloop,
             shared_storage.tensors.extra_storage.presum_tensors,
             params.mainloop
@@ -1369,6 +1372,7 @@ public:
             accumulators,
             k_tile_count,
             warp_group_thread_idx,
+            is_neg,
             shared_storage.tensors.mainloop,
             shared_storage.tensors.extra_storage.presum_tensors,
             params.mainloop
@@ -1409,9 +1413,10 @@ public:
         // Order two Math WG's Epilogue one after the other
         math_wg_order_barrier.wait();
 
-        if (is_neg)
-          for (int i = 0; i < accumulators.size(); i++)
-            accumulators[i] = -1 * accumulators[i];
+        if constexpr (!(requires { params.mainloop.ptr_SFA; }))
+          if (is_neg)
+            for (int i = 0; i < accumulators.size(); i++)
+              accumulators[i] = -1 * accumulators[i];
 
         if (false && StrassenMiGroup::numMs() == 2 && sub_m_idx == 1) {
           uint fused_mi = sub_m_idx;
