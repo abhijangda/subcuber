@@ -144,6 +144,36 @@ public:
   constexpr static bool UseLinearStoreLoads = true;
   constexpr static int StagesC = StagesC_;
   
+  static const bool HasFusion = StrassenMiGroup::hasAllM();
+  static const uint RegisterFusionSize = 4*1024/sizeof(ElementD);
+  static const uint SharedFusionSize = cute::size<0>(CtaTileMNK{}) * cute::size<1>(CtaTileMNK{}) - RegisterFusionSize;
+
+  template<uint NumMMAThreads>
+  struct PostsumFusion {
+    using Vector = cutlass::Array<ElementD, 8>;
+    static constexpr uint ElementsPerVector = Vector::kElements;
+    static constexpr uint ElementsPerStep = NumMMAThreads * ElementsPerVector;
+    static constexpr uint SharedSteps = SharedFusionSize / ElementsPerStep;
+    static_assert(SharedFusionSize % ElementsPerStep == 0);
+    static_assert(RegisterFusionSize % ElementsPerStep == 0);
+
+    ElementD* shared_ptr;
+    Vector regs[RegisterFusionSize / ElementsPerStep];
+
+    CUTLASS_DEVICE
+    PostsumFusion(ElementD* shared_ptr) : shared_ptr(shared_ptr) {
+      for (auto& vec : regs) vec.clear();
+    }
+
+    CUTLASS_DEVICE
+    Vector& vector_at(int thread_idx, uint step) {
+      if (step < SharedSteps) {
+        return reinterpret_cast<Vector*>(shared_ptr)[step * NumMMAThreads + thread_idx];
+      }
+      return regs[step - SharedSteps];
+    }
+  };
+
 private:
   constexpr static bool is_source_supported = not cute::is_void_v<ElementC>;
   constexpr static bool is_destination_supported = not cute::is_void_v<ElementD>;
@@ -231,9 +261,23 @@ private:
   union CollectiveStorageWithoutC {
     cute::array<SmemElementC, 0> smem_C;
     ArrayEngine<SmemElementD, 0> smem_C2;
+    ArrayEngine<SmemElementD, 0> smem_Fusion;
     alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_Postsum;
     alignas(SmemAlignmentD) ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_D;
     alignas(SmemAlignmentD) ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_D2;
+  };
+  
+  struct CollectiveStorageWithFusionWithoutC {
+    cute::array<SmemElementC, 0> smem_C;
+    ArrayEngine<SmemElementD, 0> smem_C2;
+    union {
+      ArrayEngine<SmemElementD, SharedFusionSize> smem_Fusion;
+      alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_Postsum;
+    };
+    union {
+      alignas(SmemAlignmentD)   ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_D;
+      alignas(SmemAlignmentD)   ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_D2;
+    };
   };
 
   union CollectiveStorageReuseCWithD2WithoutPostsum_ {
@@ -320,7 +364,7 @@ private:
                                                      >;
   using RWCTypes = typename StrassenMiGroup::RWCTypes;
 
-public:
+  public:
   static constexpr bool Level2StoreM4 = Level2StoreM4_;
   static const size_t PresumSmemSize = size<0>(PresumTileShapeA{})*size<1>(PresumTileShapeA{})*PresumStages;
   struct PresumTensorStorage : cute::aligned_struct<128, _0> {
@@ -347,8 +391,9 @@ public:
   struct SharedStorage {
     struct TensorStorage {
       using FusionStorage = typename FusionCallbacks::SharedStorage;
-      using CollectiveStorage = cute::conditional_t<not is_source_supported, CollectiveStorageWithoutC,
-                                  cute::conditional_t<ReuseSmemC, CollectiveStorageReuseC, CollectiveStorageWithC>>;
+      using CollectiveStorage = cute::conditional_t<not is_source_supported,
+                                                    cute::conditional_t<!HasFusion, CollectiveStorageWithoutC, CollectiveStorageWithFusionWithoutC>,
+                                                    cute::conditional_t<ReuseSmemC, CollectiveStorageReuseC, CollectiveStorageWithC>>;
       CollectiveStorage collective;
       FusionStorage thread;
     } tensors;
@@ -1392,12 +1437,77 @@ struct SM90_BULK_TMA_ADD_S2G
     return cute::make_tuple(load_pipe_consumer_state, store_pipe_producer_state);
   }
 
+
   template<
     class ProblemShapeMNKL,
     class TileShapeMNK,
     class TileCoordMNKL,
     class AccEngine, class AccLayout,
-    class TiledMma
+    class TiledMma,
+    class PostsumFusionStorage
+  >
+  CUTLASS_DEVICE auto
+  store_to_shared(
+      ProblemShapeMNKL problem_shape_mnkl, int sub_m_idx,
+      TileShapeMNK tile_shape_MNK,
+      TileCoordMNKL tile_coord_mnkl,
+      cute::Tensor<AccEngine,AccLayout>& accumulators,
+      TiledMma tiled_mma,
+      int thread_idx,
+      PostsumFusionStorage& epilogue_tensors,
+      int subtile_idx=-1) {
+    constexpr uint Width = PostsumFusionStorage::ElementsPerVector;
+    NumericArrayConverter<ElementD, float, Width> converter;
+    auto vectors = cute::recast<cutlass::Array<float, Width>>(accumulators);
+    CUTLASS_PRAGMA_UNROLL
+    for (uint step = 0; step < size(vectors); ++step) {
+      epilogue_tensors.vector_at(thread_idx, step) = converter(vectors(step));
+    }
+
+    auto synchronize = [&] () CUTLASS_LAMBDA_FUNC_INLINE { cutlass::arch::NamedBarrier::sync(size(TiledMma{}), cutlass::arch::ReservedNamedBarriers::EpilogueBarrier); };
+
+    synchronize();
+  }
+
+  template<
+    class ProblemShapeMNKL,
+    class TileShapeMNK,
+    class TileCoordMNKL,
+    class AccEngine, class AccLayout,
+    class TiledMma,
+    class PostsumFusionStorage
+  >
+  CUTLASS_DEVICE auto
+  load_from_shared(
+      ProblemShapeMNKL problem_shape_mnkl, int sub_m_idx,
+      TileShapeMNK tile_shape_MNK,
+      TileCoordMNKL tile_coord_mnkl,
+      cute::Tensor<AccEngine,AccLayout>& accumulators,
+      TiledMma tiled_mma,
+      int thread_idx,
+      PostsumFusionStorage& epilogue_tensors,
+      int subtile_idx=-1) {
+    constexpr uint Width = PostsumFusionStorage::ElementsPerVector;
+    NumericArrayConverter<float, ElementD, Width> converter;
+    auto vectors = cute::recast<cutlass::Array<float, Width>>(accumulators);
+    CUTLASS_PRAGMA_UNROLL
+    for (uint step = 0; step < size(vectors); ++step) {
+      vectors(step) = converter(epilogue_tensors.vector_at(thread_idx, step));
+    }
+
+    auto synchronize = [&] () CUTLASS_LAMBDA_FUNC_INLINE { cutlass::arch::NamedBarrier::sync(size(TiledMma{}), cutlass::arch::ReservedNamedBarriers::EpilogueBarrier); };
+
+    synchronize();
+  }
+
+  template<
+    bool SkipPostsum = false,
+    class ProblemShapeMNKL,
+    class TileShapeMNK,
+    class TileCoordMNKL,
+    class AccEngine, class AccLayout,
+    class TiledMma,
+    class PostsumFusionStorage = void
   >
   CUTLASS_DEVICE auto
   store(
@@ -1413,14 +1523,15 @@ struct SM90_BULK_TMA_ADD_S2G
       int thread_idx,
       TensorStorage& shared_tensors,
       TensorStorage& shared_tensors2,
-      int subtile_idx=-1) {
+      int subtile_idx=-1,
+      PostsumFusionStorage* shared_postsum = nullptr) {
     using namespace cute;
     using ElementAccumulator = typename AccEngine::value_type;
     using ElementCompute_ = typename epilogue::fusion::FusionCallbacksTraits<FusionCallbacks>::ElementCompute;
     using ElementCompute = cute::conditional_t<cute::is_void_v<ElementCompute_>,ElementAccumulator,ElementCompute_>;
     constexpr bool IsFusedM2M3M6 = StrassenMiGroup::hasM2() && StrassenMiGroup::hasM3() && StrassenMiGroup::hasM6();
     cute::Tensor<AccEngine,AccLayout> accumulators_copy = accumulators_ref;
-    cute::Tensor<AccEngine,AccLayout>& accumulators = IsFusedM4M5 && !StrassenMiGroup::hasAllM() ? accumulators_copy : accumulators_ref;
+    cute::Tensor<AccEngine,AccLayout>& accumulators = IsFusedM4M5 || (StrassenMiGroup::hasAllM() && StrassenMiGroup::getMi(sub_m_idx) == 4) ? accumulators_copy : accumulators_ref;
     static_assert(is_rmem<AccEngine>::value, "Accumulator must be RF resident.");
     static_assert(rank(AccLayout{}) == 3, "Accumulator must be MMA-partitioned: (MMA,MMA_M,MMA_N)");
     static_assert(rank(ProblemShapeMNKL{}) == 4, "ProblemShapeMNKL must be rank 4");
@@ -1644,7 +1755,7 @@ struct SM90_BULK_TMA_ADD_S2G
                       thread_idx
                     );
     auto cst_callbacks = fusion_callbacks.template get_consumer_store_callbacks<RefSrc>(cst_args);
-    bool is_M_load_needed = first_store_srcs[0].valid() || second_store_srcs[0].valid();
+    bool is_M_load_needed = !SkipPostsum && (first_store_srcs[0].valid() || second_store_srcs[0].valid());
 
     // if (StrassenMiGroup::hasM2() && sub_m_idx==0 && threadIdx.x%128==0 && blockIdx.x==0&&blockIdx.y == 0)
     //   printf("1396 %d : %d %d %d\n", sub_m_idx, is_producer_load_needed, first_store_srcs[0].valid(), second_store_srcs[0].valid());
@@ -1971,7 +2082,7 @@ struct SM90_BULK_TMA_ADD_S2G
           }
 
           //TODO: Here addition with source C happens
-          if (first_store_srcs[0].valid() and (first_store_srcs[0].is_layout_interim_linear() || first_store_srcs[0].is_layout_interim_matrix())) {
+          if (!SkipPostsum && first_store_srcs[0].valid() and (first_store_srcs[0].is_layout_interim_linear() || first_store_srcs[0].is_layout_interim_matrix())) {
             cutlass::Array<ElementD, FragmentSize> frg;
             for (int i = 0; i < size(tSR_rPostsum); i++) {
               frg[i] = tSR_rPostsum(i);
@@ -1986,7 +2097,7 @@ struct SM90_BULK_TMA_ADD_S2G
             }
           }
 
-          if (first_store_srcs[1].valid() and (first_store_srcs[1].is_layout_interim_linear() || first_store_srcs[1].is_layout_interim_matrix())) {
+          if (!SkipPostsum && first_store_srcs[1].valid() and (first_store_srcs[1].is_layout_interim_linear() || first_store_srcs[1].is_layout_interim_matrix())) {
             cutlass::Array<ElementD, FragmentSize> frg;
             for (int i = 0; i < size(tSR_rPostsum2); i++) {
               frg[i] = tSR_rPostsum2(i);
@@ -2009,7 +2120,25 @@ struct SM90_BULK_TMA_ADD_S2G
               }
             }
             if (first_store_dest.is_layout_final()) {
-              tRS_rCompute_frg(epi_v) = cst_callbacks.visit(tRS_rAcc_frg_mn(r2s_v + epi_v), epi_v, epi_m, epi_n);
+              auto output = tRS_rAcc_frg_mn(r2s_v + epi_v);
+              if constexpr (!cute::is_void_v<PostsumFusionStorage>) {
+                if (shared_postsum) {
+                  constexpr int Width = PostsumFusionStorage::ElementsPerVector;
+                  static_assert(FragmentSize % Width == 0);
+                  int fragment = tRS_rAcc_frg.layout()(make_coord(r2s_v + epi_v, mma_m, mma_n));
+                  CUTLASS_PRAGMA_UNROLL
+                  for (int offset = 0; offset < FragmentSize; offset += Width) {
+                    int step = (fragment * FragmentSize + offset) / Width;
+                    auto carry = NumericArrayConverter<ElementAccumulator, ElementD, Width>{}(
+                        shared_postsum->vector_at(thread_idx, step));
+                    CUTLASS_PRAGMA_UNROLL
+                    for (int element = 0; element < Width; ++element) {
+                      output[offset + element] += carry[element];
+                    }
+                  }
+                }
+              }
+              tRS_rCompute_frg(epi_v) = cst_callbacks.visit(output, epi_v, epi_m, epi_n);
             } else {
               tRS_rCompute_frg(epi_v) = cutlass::NumericArrayConverter<RegisterElementD, ElementAccumulator, FragmentSize>{}(
                 tRS_rAcc_frg_mn(r2s_v + epi_v));
@@ -2098,9 +2227,10 @@ struct SM90_BULK_TMA_ADD_S2G
       StorePipeline store_pipeline,
       StorePipelineState store_pipe_producer_state,
       const bool sync_load_pipe,
-      uint sub_m_idx) {
+      const bool sync_store_pipe) {
     // wait for all TMA stores to complete
-    store_pipeline.producer_tail(store_pipe_producer_state);
+    if (sync_store_pipe)
+      store_pipeline.producer_tail(store_pipe_producer_state);
     // reset store counter
     issued_stores = 0;
 

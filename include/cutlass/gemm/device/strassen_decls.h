@@ -801,6 +801,11 @@ public:
   }
 
   CUTLASS_HOST_DEVICE
+  static constexpr bool HasSharedDestForMi(int mi) {
+    return (... || (CUWs::HasSharedDest() && CUWs::SignM(mi) != 0));
+  }
+
+  CUTLASS_HOST_DEVICE
   static PostsumOp PostsumSharedDestByOutputIndex(int output_index) {
     PostsumOp dst;
     int index = 0;
@@ -856,7 +861,7 @@ public:
     return false;  
   }
 
-  CUTLASS_DEVICE
+  CUTLASS_HOST_DEVICE
   static constexpr int NumCUWs() {
     return sizeof...(CUWs);
   }
@@ -1332,10 +1337,10 @@ public:
   static constexpr uint NumMisWithGLLoads() {
     uint num_mis_with_gl_loads = 0;
 
-        #pragma unroll (numMs() > 0 ? numMs() : 1)
+    #pragma unroll (numMs() > 0 ? numMs() : 1)
     for (int fused_mi = 0; fused_mi < numMs(); fused_mi++) {
-      #pragma unroll 4
-      for (int c = 0; c < 4; c++) {
+      CUTLASS_PRAGMA_UNROLL
+      for (int c = 0; c < RWCTypes::NumCUWs(); c++) {
         const MmaStrassen::PostsumOp postsum_global_dest = RWCTypes::PostsumGlobalDestByOutputIndex(c);
         const MmaStrassen::PostsumOp postsum_shared_dest = RWCTypes::PostsumSharedDestByOutputIndex(c);
 
@@ -1374,8 +1379,8 @@ public:
     for (int fused_mi = 0; fused_mi < numMs(); fused_mi++) {
       uint num_gl_loads = 0;
 
-      #pragma unroll 4
-      for (int c = 0; c < 4; c++) {
+      CUTLASS_PRAGMA_UNROLL
+      for (int c = 0; c < RWCTypes::NumCUWs(); c++) {
         const MmaStrassen::PostsumOp postsum_global_dest = RWCTypes::PostsumGlobalDestByOutputIndex(c);
 
         uint mi = getMi(fused_mi);

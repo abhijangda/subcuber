@@ -2293,6 +2293,7 @@ struct CollectiveStrassenMma<
       FrgTensorC& accum,
       int k_tile_count,
       int thread_idx,
+      bool negative_accum_add,
       TensorStorage& shared_tensors,
       PresumTensorStorage& shared_presum_tensors,
       Params const& mainloop_params) {
@@ -2511,9 +2512,11 @@ struct CollectiveStrassenMma<
 
         if constexpr (ScaleMsPerWave == 1 && ScaleNsPerTile == 1) {
           tCrSFA_local(_0{}) = tCrSFA_local(_0{}) * tCrSFB(_0{});
+          if (negative_accum_add) tCrSFA_local(_0{}) *= -1;
         }
         if constexpr (ScaleMsPerWave  > 1 && ScaleNsPerTile == 1) {
           ElementBlockScale scale_b = tCrSFB(_0{});
+          if (negative_accum_add) scale_b *= -1;
           CUTLASS_PRAGMA_UNROLL
           for (int i = 0; i < size(filter_zeros(tCrSFA_local)); i++) {
             filter_zeros(tCrSFA_local)(i) = filter_zeros(tCrSFA_local)(i) * scale_b;
@@ -2521,6 +2524,7 @@ struct CollectiveStrassenMma<
         }
         if constexpr (ScaleMsPerWave == 1 && ScaleNsPerTile  > 1) {
           ElementBlockScale scale_a = tCrSFA_local(_0{});
+          if (negative_accum_add) scale_a *= -1;
           CUTLASS_PRAGMA_UNROLL
           for (int i = 0; i < size(filter_zeros(tCrSFB_local)); i++) {
             filter_zeros(tCrSFB_local)(i) = filter_zeros(tCrSFB_local)(i) * scale_a;
@@ -2623,9 +2627,11 @@ struct CollectiveStrassenMma<
 
         if constexpr (ScaleMsPerWave == 1 && ScaleNsPerTile == 1) {
           tCrSFA_local(_0{}) = tCrSFA_local(_0{}) * tCrSFB(_0{});
+          if (negative_accum_add) tCrSFA_local(_0{}) *= -1;
         }
         if constexpr (ScaleMsPerWave  > 1 && ScaleNsPerTile == 1) {
           ElementBlockScale scale_b = tCrSFB(_0{});
+          if (negative_accum_add) scale_b *= -1;
           CUTLASS_PRAGMA_UNROLL
           for (int i = 0; i < size(filter_zeros(tCrSFA_local)); i++) {
             filter_zeros(tCrSFA_local)(i) = filter_zeros(tCrSFA_local)(i) * scale_b;
@@ -2633,6 +2639,7 @@ struct CollectiveStrassenMma<
         }
         if constexpr (ScaleMsPerWave == 1 && ScaleNsPerTile  > 1) {
           ElementBlockScale scale_a = tCrSFA_local(_0{});
+          if (negative_accum_add) scale_a *= -1;
           CUTLASS_PRAGMA_UNROLL
           for (int i = 0; i < size(filter_zeros(tCrSFB_local)); i++) {
             filter_zeros(tCrSFB_local)(i) = filter_zeros(tCrSFB_local)(i) * scale_a;

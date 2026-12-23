@@ -282,7 +282,7 @@ private:
   static const uint StagesC = !is_cooperative ? (StrassenMiGroup::hasM0() && cute::is_void_v<ElementC> ? 2 : 4) :
                               (StrassenMiGroup::hasM0() ? (cute::is_void_v<ElementC> ? 2 : 4) :
                                                         ((is_fused_m2_m3) ? 4 : (is_fused_m4_m5 ? 4 : 4)));
-  static const uint StagesD = (is_fused_m2_m3) ? 4 : (is_fused_m4_m5 ? 4 : 2);
+  static const uint StagesD = is_fused_all ? 2 : ((is_fused_m2_m3) ? 4 : (is_fused_m4_m5 ? 4 : 2));
   using EpilogueTile_MN = cute::conditional_t<StrassenMiGroup::hasM0() or StrassenMiGroup::hasM1() or StrassenMiGroup::hasM2() or StrassenMiGroup::hasM3() or is_fused_m4_m5,
                                               cute::conditional_t<is_cooperative, cute::tuple<_128, _32>, cute::tuple<_64, _32>>,
                           decltype(detail::sm90_compute_tile_shape_or_override<ElementD, EpilogueTileType, Schedule, TileShape_MNK>())>;
@@ -293,13 +293,14 @@ private:
         Schedule::NumEpilogueWarpGroups>{};
     }
     else {
+      constexpr bool reuse_smem_c = !(is_cooperative && is_fused_all && cute::is_void_v<ElementC>);
       return cutlass::epilogue::Sm90TmaWarpSpecialized<
-        StagesC, StagesD, size<1>(EpilogueTile_MN{})/2, true, false>{};
+        StagesC, StagesD, size<1>(EpilogueTile_MN{})/2, reuse_smem_c, false>{};
     }
   }
   using DispatchElementC = cute::conditional_t<cute::is_void_v<ElementC>, ElementD, ElementC>;
   using M0DispatchPolicy = decltype(get_m0_dispatch_policy());
-  using DispatchPolicy = cute::conditional_t<!is_fused_all && StrassenMiGroup::hasM0(),
+  using DispatchPolicy = cute::conditional_t<StrassenMiGroup::hasM0(),
                                              M0DispatchPolicy,
                                              decltype(detail::sm90_get_tma_dispatch_policy<TileShape_MNK,EpilogueTile_MN,DispatchElementC,ElementD,Schedule>())>;
   // typename DispatchPolicy::x y;

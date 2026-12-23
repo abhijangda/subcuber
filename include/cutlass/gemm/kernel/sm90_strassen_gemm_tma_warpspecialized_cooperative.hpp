@@ -612,6 +612,8 @@ public:
     auto& epilogue_tensors = shared_storage.tensors.epilogue_storage(0);
     CollectiveEpilogue collective_epilogue(params.epilogue, epilogue_tensors);
     bool is_epi_load_needed = collective_epilogue.is_producer_load_needed();
+    typename CollectiveEpilogue::template PostsumFusion<NumMMAThreads> epilogue_postsum_fusion(epilogue_tensors.collective.smem_Fusion.begin());
+
     // TileScheduler pipeline
     typename TileSchedulerPipeline::Params scheduler_pipeline_params;
     typename TileSchedulerThrottlePipeline::Params scheduler_throttle_pipeline_params;
@@ -1037,8 +1039,11 @@ public:
                   postsum_srcs[postsum_src_len++] = postsum_src;
                 }
               }
-
+              if (StrassenMiGroup::hasM2() && lane_idx == 0 && m_coord == 0 && n_coord == 0)
+                  MY_PRINTF("942 %d : %d %d ; %d\n", fused_mi, m_coord, n_coord, postsum_src_len);
               const bool mi_can_load_C = mi != 0 && mi != 2 && mi != 3;
+              if (StrassenMiGroup::hasM2() && lane_idx == 0 && m_coord == 0 && n_coord == 0)
+                  MY_PRINTF("942 %d : %d %d ; %d\n", fused_mi, m_coord, n_coord, postsum_src_len);
               if (postsum_src_len > 0 || (any_global_dst_final && collective_epilogue.is_C_load_needed() && mi_can_load_C)) {
                 if (StrassenMiGroup::hasM2() && lane_idx == 0 && m_coord == 0 && n_coord == 0)
                   MY_PRINTF("944 %d : %d %d\n", fused_mi, m_coord, n_coord);
@@ -1119,9 +1124,8 @@ public:
         // MSVC CTAD breaks if we say "Tensor" here, so we use "auto" instead.
         auto accumulators = partition_fragment_C(tiled_mma, take<0,2>(blk_shape));                 // (MMA,MMA_M,MMA_N)
 
-        #pragma unroll
-        for (int consumer_sub_m_iter = 0; consumer_sub_m_iter < ConsumerSubMIterations; ++consumer_sub_m_iter) {
-        auto sub_m_idx = consumer_sub_m_iter;
+        auto consume_product = [&](auto consumer_sub_m_iter) CUTLASS_LAMBDA_FUNC_INLINE {
+        constexpr int sub_m_idx = decltype(consumer_sub_m_iter)::value;
         /**Only for ReuseMainloopEpilogueStorage **/
         auto epilogue_mainloop_state = mainloop_pipe_consumer_state;
         epilogue_mainloop_state.advance(k_tile_count - 1);
@@ -1136,20 +1140,20 @@ public:
 
         bool is_neg = false;
         bool has_global_src = false;
+        bool has_shared_src = false;
         bool any_global_dst_matrix = false;
         bool any_global_dst_final = false;
         bool any_global_dst_valid = false;
 
-        uint mi = StrassenMiGroup::getMi(sub_m_idx);
-        if constexpr (requires { params.mainloop.ptr_SFA; }) {
-          if (sub_m_idx == 0 || (StrassenMiGroup::hasAllM() && (mi == 2 || mi == 4))) {
-            clear(accumulators);
-          }
-        }
+        constexpr uint mi = StrassenMiGroup::getMi(sub_m_idx);
+        // if constexpr (requires { params.mainloop.ptr_SFA; }) {
+        //   if (sub_m_idx == 0 || (StrassenMiGroup::hasAllM() && (mi == 2 || mi == 4))) {
+        //     clear(accumulators);
+        //   }
+        // }
         CUTLASS_PRAGMA_UNROLL
         for (int c = 0; c < RWCTypes::NumCUWs(); c++) {
           const MmaStrassen::PostsumOp postsum_global_dest = RWCTypes::PostsumGlobalDestByOutputIndex(c);
-          const MmaStrassen::PostsumOp postsum_shared_dest = RWCTypes::PostsumSharedDestByOutputIndex(c);
           int misign = RWCTypes::MiSignByOutputIndex(c, mi);
 
           if (misign == 0 || (!postsum_global_dest.valid())) continue;
@@ -1168,12 +1172,34 @@ public:
                 (postsum_src.is_layout_interim_linear() || postsum_src.is_layout_interim_matrix())) {
               has_global_src = true;
             }
+            if (postsum_src.valid() && postsum_src.is_mem_shared()) {
+              has_shared_src = true;
+            }
           }
         }
 
-        if (is_neg)
-          for (int i = 0; i < accumulators.size(); i++)
-              accumulators[i] = -1 * accumulators[i];
+        if constexpr (!(requires { params.mainloop.ptr_SFA; }))
+          if (is_neg)
+            for (int i = 0; i < accumulators.size(); i++)
+                accumulators[i] = -1 * accumulators[i];
+
+        constexpr bool defer_m4_shared = mi == 4 && StrassenMiGroup::hasM3() &&
+                                         StrassenMiGroup::hasM4() && StrassenMiGroup::hasM5();
+        auto* shared_postsum = defer_m4_shared && has_shared_src ? &epilogue_postsum_fusion : nullptr;
+        if (shared_postsum) {
+          //TODO: Supporting M3,M4,M5 fusion requires deferring shared load for M4 because
+          //the accumulator is reused in M5. There need to some extra information to abstraction for M4
+          //about preserving accumulators.
+          clear(accumulators);
+        } else if (has_shared_src) {
+          collective_epilogue.load_from_shared(problem_shape_MNKL, sub_m_idx,
+              blk_shape,
+              blk_coord,
+              accumulators,
+              tiled_mma,
+              mma_thread_idx,
+              epilogue_postsum_fusion);
+        }
 
         //TODO: This is hard coded for TMA Reduce case
         const bool mi_can_load_C = StrassenMiGroup::getMi(sub_m_idx) != 0 &&
@@ -1192,6 +1218,7 @@ public:
             accumulators,
             k_tile_count,
             mma_thread_idx,
+            is_neg,
             shared_storage.tensors.mainloop,
             shared_storage.tensors.presum_tensors,
             params.mainloop
@@ -1236,9 +1263,10 @@ public:
         // TileScheduler::fixup(
         //   params.scheduler, work_tile_info, accumulators, NumMmaWarpGroups, consumer_warp_group_idx);
 
-        if (is_neg)
-          for (int i = 0; i < accumulators.size(); i++)
-            accumulators[i] = -1 * accumulators[i];
+        if constexpr (!(requires { params.mainloop.ptr_SFA; }))
+          if (is_neg)
+            for (int i = 0; i < accumulators.size(); i++)
+              accumulators[i] = -1 * accumulators[i];
 
         decltype(epi_load_pipe_consumer_state) epi_load_pipe_consumer_state_next = epi_load_pipe_consumer_state;
         decltype(epi_store_pipe_producer_state) epi_store_pipe_producer_state_next = epi_store_pipe_producer_state;
@@ -1246,48 +1274,82 @@ public:
         if (StrassenMiGroup::hasM2() && mma_thread_idx == 0 && m_coord == 0 && n_coord == 0)
           MY_PRINTF("1094 %d:  %d %d\n", sub_m_idx, m_coord, n_coord);
 
-        if (TileScheduler::compute_epilogue(work_tile_info, params.scheduler) && any_global_dst_valid) {
-          // Epilogue and write to gD
-          if (!any_global_dst_matrix) {
-            auto ret = collective_epilogue.store_m2(
-              epi_load_pipeline,
-              epi_load_pipe_consumer_state,
-              epi_store_pipeline,
-              epi_store_pipe_producer_state,
-              problem_shape_MNKL, sub_m_idx,
+        if (RWCTypes::HasSharedDestForMi(mi)) {
+          collective_epilogue.store_to_shared(problem_shape_MNKL, sub_m_idx,
               blk_shape,
               blk_coord,
               accumulators,
               tiled_mma,
               mma_thread_idx,
-              epilogue_tensors,
-              epilogue_tensors
-            );
-            epi_load_pipe_consumer_state_next = get<0>(ret);
-            epi_store_pipe_producer_state_next = get<1>(ret);
+              epilogue_postsum_fusion);
+        }
+
+        if (TileScheduler::compute_epilogue(work_tile_info, params.scheduler) && any_global_dst_valid) {
+          // Epilogue and write to gD
+          if (!any_global_dst_matrix) {
+            // auto ret = collective_epilogue.store_m2(
+            //   epi_load_pipeline,
+            //   epi_load_pipe_consumer_state,
+            //   epi_store_pipeline,
+            //   epi_store_pipe_producer_state,
+            //   problem_shape_MNKL, sub_m_idx,
+            //   blk_shape,
+            //   blk_coord,
+            //   accumulators,
+            //   tiled_mma,
+            //   mma_thread_idx,
+            //   epilogue_tensors,
+            //   epilogue_tensors
+            // );
+            // epi_load_pipe_consumer_state_next = get<0>(ret);
+            // epi_store_pipe_producer_state_next = get<1>(ret);
           } else {
-        if (StrassenMiGroup::hasM2() && mma_thread_idx == 0 && m_coord == 0 && n_coord == 0)
+        if (mma_thread_idx == 0 && m_coord == 0 && n_coord == 0)
           MY_PRINTF("1166 %d: %d %d ; %d\n", sub_m_idx, m_coord, n_coord, has_global_src);
-            auto ret =
-            collective_epilogue.store(
-              epi_load_pipeline,
-              epi_load_pipe_consumer_state,
-              epi_store_pipeline,
-              epi_store_pipe_producer_state,
-              problem_shape_MNKL,
-              blk_shape,
-              blk_coord, sub_m_idx,
-              accumulators,
-              tiled_mma,
-              mma_thread_idx,
-              epilogue_tensors,
-              epilogue_tensors,
-              work_tile_info.reduction_subtile_idx()
-            );
-            epi_load_pipe_consumer_state_next = get<0>(ret);
-            epi_store_pipe_producer_state_next = get<1>(ret);
+            if (!has_global_src) {
+              auto ret =
+              collective_epilogue.template store<true> (
+                epi_load_pipeline,
+                epi_load_pipe_consumer_state,
+                epi_store_pipeline,
+                epi_store_pipe_producer_state,
+                problem_shape_MNKL,
+                blk_shape,
+                blk_coord, sub_m_idx,
+                accumulators,
+                tiled_mma,
+                mma_thread_idx,
+                epilogue_tensors,
+                epilogue_tensors,
+                work_tile_info.reduction_subtile_idx(), shared_postsum
+              );
+              epi_load_pipe_consumer_state_next = get<0>(ret);
+              epi_store_pipe_producer_state_next = get<1>(ret);
+            } else {
+              auto ret =
+              collective_epilogue.template store<false> (
+                epi_load_pipeline,
+                epi_load_pipe_consumer_state,
+                epi_store_pipeline,
+                epi_store_pipe_producer_state,
+                problem_shape_MNKL,
+                blk_shape,
+                blk_coord, sub_m_idx,
+                accumulators,
+                tiled_mma,
+                mma_thread_idx,
+                epilogue_tensors,
+                epilogue_tensors,
+                work_tile_info.reduction_subtile_idx(), shared_postsum
+              );
+              epi_load_pipe_consumer_state_next = get<0>(ret);
+              epi_store_pipe_producer_state_next = get<1>(ret);
+            }
           }
         }
+
+        if (mma_thread_idx == 0 && m_coord == 0 && n_coord == 0)
+          MY_PRINTF("1148 %d: %d %d ; %d\n", sub_m_idx, m_coord, n_coord, has_global_src);
 
         auto ret =
         collective_epilogue.store_tail(
@@ -1296,11 +1358,8 @@ public:
           epi_store_pipeline,
           epi_store_pipe_producer_state_next,
           has_global_src || (collective_epilogue.is_C_load_needed() && mi_can_load_C && any_global_dst_final),
-          sub_m_idx
+          any_global_dst_valid
         );
-
-        if (mma_thread_idx == 0 && m_coord == 0 && n_coord == 0)
-          MY_PRINTF("1148 %d: %d %d ; %d\n", sub_m_idx, m_coord, n_coord, has_global_src);
 
         epi_load_pipe_consumer_state = get<0>(ret);
         epi_store_pipe_producer_state = get<1>(ret);
@@ -1313,7 +1372,10 @@ public:
             mainloop_pipeline.consumer_release(epilogue_mainloop_state);
           }
         }
-        }
+        };
+        [&]<int... Indices>(cute::integer_sequence<int, Indices...>) CUTLASS_LAMBDA_FUNC_INLINE {
+          (consume_product(cute::Int<Indices>{}), ...);
+        }(cute::make_int_sequence<ConsumerSubMIterations>{});
 
         // Get next work tile
         auto [next_work_tile_info, increment_pipe] = scheduler.fetch_next_work(work_tile_info,

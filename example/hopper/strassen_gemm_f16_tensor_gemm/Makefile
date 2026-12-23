@@ -79,6 +79,9 @@ strassen_winograd_presum4_hopper_bf16_tensorop_gemm_level_2_cooperative_pingpong
 strassen_winograd_presum4_hopper_fp8_tensorop_gemm_cooperative: hopper_fp8_gemm_with_blockwise_scaling.cu
 	$(COMPILER) $(CXXFLAGS_COMMON) $(CXXFLAGS) -Xcompiler=-fopenmp $< $(INCLUDES) $(STRASSEN_CUTLASS) -o $@ $(CUDA_LIBS) -DSTRASSEN_FOUR_PRESUM_LEVEL1 -DCOOPERATIVE -DTENSOROP_ELEM_FP16
 
+fused_fp8_cooperative: fused_fp8_cooperative.cu
+	$(COMPILER) $(CXXFLAGS_COMMON) $(CXXFLAGS) -Xcompiler=-fopenmp $< $(INCLUDES) $(STRASSEN_CUTLASS) -o $@ $(CUDA_LIBS) -DSTRASSEN_FOUR_PRESUM_LEVEL1 -DCOOPERATIVE -DTENSOROP_ELEM_FP16
+
 strassen_winograd_presum4_hopper_fp8_tensorop_gemm_level_2_cooperative: hopper_fp8_gemm_with_blockwise_scaling_level_2.cu
 	$(COMPILER) $(CXXFLAGS_COMMON) $(CXXFLAGS) -Xcompiler=-fopenmp $< $(INCLUDES) $(STRASSEN_CUTLASS) -o $@ $(CUDA_LIBS) -lcublas -DSTRASSEN_FOUR_PRESUM_LEVEL1 -DCOOPERATIVE -DTENSOROP_ELEM_FP16
 

@@ -208,6 +208,22 @@ using AllPresumsM1To6 = AllPresums<PresumAvailable, PresumAvailable, PresumAvail
 //   static_assert(StageCountTypeM4M5 == 4, "StageCountTypeM4M5 should be 4 for TMA Reduce");
 // #endif
 
+#if 0 //Full Fusion
+using StrassenGroups = StrassenLevel1Groups<StrassenPresum<1, 0, TileShapeM0, AllPresumsM0>,
+                                            StrassenLevel1MiGroup<1, 0, TileShapeM0, ClusterShape, StageCountTypeM0,
+                                                                  RWMTypes<>,
+                                                                  RWCTypes<CUW<1, LayoutNone,  LayoutInterim, Expr<Plus<0>>>,//C1 = M0
+                                                                           CUW<0, LayoutFinal, LayoutNone, Expr<Plus<1>>>,//C0 = M1
+                                                                           CUW<1, LayoutInterim, LayoutInterim, Expr<Plus<2>>, Expr<Plus<1, MemShared, LayoutInterim>>>,
+                                                                           CUW<3, LayoutNone, LayoutInterim, Expr<Plus<3>>/*, Expr<Plus<1, MemShared, LayoutInterim1D>>*/ >, //C2 = C1Sh+M3
+                                                                           CUW<2, LayoutFinal, LayoutNone, Expr<Neg<6>>>,
+                                                                           CUW<3, LayoutFinal, LayoutNone, Expr<Plus<4>>, Expr<Plus<3, MemShared, LayoutInterim>>>,//C3 = C2+M4
+                                                                           CUW<1, LayoutFinal, LayoutNone, Expr<Plus<5>>, Expr<Plus<1, MemGlobal, LayoutInterim>>>
+                                                                          >,
+                                                                  AllPresumsM0, 0, 0, 1, 2, 3, 6, 4, 5>
+                                            >;
+using ScheduleStrassenGroups1 = ScheduleStrassenGroups<ParallelMiGroups<KernelScheduleM0, EpilogueScheduleM0, false, FusedMiGroup<7, 0>>>;
+#else 
 using StrassenGroups = StrassenLevel1Groups<StrassenPresum<1, 0, TileShapeM0, AllPresumsM0>,
                                             StrassenLevel1MiGroup<1, 0, TileShapeM0, ClusterShape, StageCountTypeM0,
                                                                   RWMTypes<>,
@@ -258,6 +274,7 @@ using ScheduleStrassenGroups1 = ScheduleStrassenGroups<ParallelMiGroups<KernelSc
                                                       //  ParallelMiGroups<true, FusedMiGroup<7, 5>>,
                                                       //  ParallelMiGroups<false, FusedMiGroup<7, 6>>
                                                         >;
+#endif
 #elif 0
 #if defined(COOPERATIVE_PINGPONG)
 #error "This schedule do not work with mixed schedule"
@@ -520,7 +537,7 @@ struct Options {
     cmd.get_cmd_line_argument("beta", beta, 0.f);
     cmd.get_cmd_line_argument("iterations", iterations);
 
-    char raster_char;
+    char raster_char = 'H';
     cmd.get_cmd_line_argument("raster", raster_char);
 
     if (raster_char == 'N' || raster_char == 'n') {
@@ -535,7 +552,8 @@ struct Options {
     
     std::string str_swizzles;
     std::string default_swizzle = "1,1,1,1,1,1,1";
-    cmd.get_cmd_line_argument("swizzles", str_swizzles, default_swizzle);
+    bool const has_list = cmd.check_cmd_line_flag("swizzles");
+    cmd.get_cmd_line_argument(has_list ? "swizzles" : "swizzle", str_swizzles, default_swizzle);
 
     std::stringstream str_swizzles_stream(str_swizzles);
 
@@ -570,6 +588,7 @@ struct Options {
       << "  --beta=<f32>                Epilogue scalar beta\n\n"
       << "  --raster=<char>             CTA Rasterization direction (N for along N, M for along M, and H for heuristic)\n\n"
       << "  --swizzle=<int>             CTA Rasterization swizzle\n\n"
+      << "  --swizzles=<list>           Overrides --swizzle; packed operands use the first value\n\n"
       << "  --iterations=<int>          Number of profiling iterations to perform.\n\n"
       << "  --streams=<int>             Number of overlapping streams.\n\n"
       << "  --check=<0|1>               Check results or not.\n\n";
@@ -652,7 +671,7 @@ bool initialize_scale_tensor(
     scope_max = 4;
 
     cutlass::reference::host::BlockFillRandomUniform(
-      view.data(), view.capacity(), seed, scope_max, scope_min, -1);
+      view.data(), view.capacity(), seed, scope_max, scope_min, 32);
   }
   else if (ones) {
     cutlass::reference::host::TensorFill(view, Element(1.f));
@@ -1201,7 +1220,6 @@ int run(Options &options)
 
   CUDA_CHECK(cudaDeviceSynchronize());
 
-  // Correctness / Warmup iteration
   CUTLASS_CHECK(gemm.run(streams, options.streams));
 
   // Check if output from CUTLASS kernel and reference kernel are equal or not
