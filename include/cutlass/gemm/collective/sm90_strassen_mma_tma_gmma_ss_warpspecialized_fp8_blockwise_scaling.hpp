@@ -2436,7 +2436,6 @@ struct CollectiveStrassenMma<
     auto accum_temp = cute::make_fragment_like(accum_tiled(_0{}, _, _, _));
     // WAIT on smem_pipe_read until its data are available (phase bit flips from rdPhaseBit value)
     auto barrier_token = pipeline.consumer_try_wait(smem_pipe_read);
-    pipeline.consumer_wait(smem_pipe_read, barrier_token);
     GmmaFP8Accumulation accumulation(accum_temp, ScalePromotionInterval, size<2>(tCrA));
 
     warpgroup_fence_operand(accumulation());
@@ -2697,7 +2696,6 @@ struct CollectiveStrassenMma<
   mma_tail(MainloopPipeline pipeline, PipelineState smem_pipe_release, int k_tile_count) {
     if (k_tile_count > 0) {
       smem_pipe_release.advance(k_tile_count - 1);
-      warpgroup_wait<0>();
       pipeline.consumer_release(smem_pipe_release);
     }
   }

@@ -1807,6 +1807,7 @@ struct CollectiveStrassenMma<
       FrgTensorC& accum,
       int k_tile_count,
       int thread_idx,
+      bool is_neg, //Not used for f16
       TensorStorage& shared_tensors,
       PresumTensorStorage& shared_presum_tensors,
       Params const& mainloop_params) {

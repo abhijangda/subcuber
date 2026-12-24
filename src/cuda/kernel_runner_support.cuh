@@ -642,9 +642,9 @@ int kernel_runner_run_fp8_blockwise_cutlass3(
   std::vector<float> host_scale_a(cute::size(cute::filter_zeros(layout_sfa)));
   std::vector<float> host_scale_b(cute::size(cute::filter_zeros(layout_sfb)));
   cutlass::reference::host::BlockFillRandomUniform(
-      host_scale_a.data(), host_scale_a.size(), 2025, 4.0, -4.0);
+      host_scale_a.data(), host_scale_a.size(), 2025, 4.0, -4.0, 32);
   cutlass::reference::host::BlockFillRandomUniform(
-      host_scale_b.data(), host_scale_b.size(), 2026, 4.0, -4.0);
+      host_scale_b.data(), host_scale_b.size(), 2026, 4.0, -4.0, 32);
   cutlass::device_memory::allocation<float> scale_a(host_scale_a.size());
   cutlass::device_memory::allocation<float> scale_b(host_scale_b.size());
   cudaError_t err = cudaMemcpy(scale_a.get(), host_scale_a.data(),

@@ -98,10 +98,10 @@ using         LayoutB     = cutlass::layout::ColumnMajor;                   // L
 constexpr int AlignmentB  = 128 / cutlass::sizeof_bits<ElementB>::value;    // Memory access granularity/alignment of B matrix in units of elements (up to 16 bytes)
 
 // D matrix configuration
-using         ElementD    = cutlass::half_t;
+using         ElementD    = cutlass::bfloat16_t;
 using         LayoutD     = cutlass::layout::RowMajor;
 constexpr int AlignmentD  = 128 / cutlass::sizeof_bits<ElementD>::value;
-using         ElementC    = cutlass::half_t;
+using         ElementC    = void; //cutlass::half_t;
 using         LayoutC     = LayoutD;
 constexpr int AlignmentC  = AlignmentD;
 
