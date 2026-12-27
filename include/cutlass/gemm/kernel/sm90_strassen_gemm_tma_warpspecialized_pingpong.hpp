@@ -1444,7 +1444,7 @@ public:
               //Read from this shared memory
               cutlass::Array<float, 8>* arrs = (cutlass::Array<float, 8>*)&accumulators;
               const uint SHMEM_SIZE = (size<0>(TileShape{}) * size<1>(TileShape{}))/NumThreadsPerWarpGroup;
-              auto sh_ptr = ((cutlass::Array<ElementD, 8>*)shared_storage.tensors.extra_storage.epilogue.collective.smem_C.begin()) +
+              auto sh_ptr = ((cutlass::Array<ElementD, 8>*)shared_storage.tensors.extra_storage.epilogue.c_data()) +
                             consumer_scratch_idx * NumThreadsPerWarpGroup * (SHMEM_SIZE / 8);
 
               for (int i = 0; i < accumulators.size(); i += 8) {
@@ -1579,7 +1579,7 @@ public:
               //Read from this shared memory
               cutlass::Array<float, 8>* arrs = (cutlass::Array<float, 8>*)&accumulators;
               const uint SHMEM_SIZE = (size<0>(TileShape{}) * size<1>(TileShape{}))/NumThreadsPerWarpGroup;
-              auto sh_ptr = ((cutlass::Array<ElementD, 8>*)shared_storage.tensors.extra_storage.epilogue.collective.smem_C.begin()) +
+              auto sh_ptr = ((cutlass::Array<ElementD, 8>*)shared_storage.tensors.extra_storage.epilogue.c_data()) +
                             consumer_scratch_idx * NumThreadsPerWarpGroup * (SHMEM_SIZE / 8);
 
               for (int i = 0; i < accumulators.size(); i += 8) {
