@@ -125,8 +125,8 @@ using         SubMatLayoutB = cutlass::layout::StrassenLayout;
 constexpr int AlignmentB  = 128 / cutlass::sizeof_bits<ElementB>::value;    // Memory access granularity/alignment of B matrix in units of elements (up to 16 bytes)
 
 // C/D matrix configuration
-using         ElementC    = void;//TensorOpElem;                                // Element type for C matrix operand
-using         ElementD    = cutlass::half_t;                                // Element type for D matrix operand
+using         ElementC    = void;                                        // Element type for C matrix operand
+using         ElementD    = TensorOpElem;                                // Element type for D matrix operand
 using         NonVoidElementC = cute::conditional_t<cute::is_void_v<ElementC>, ElementD, ElementC>;
 using         LayoutC     = cutlass::layout::RowMajor;                   // Layout type for C and D matrix operands
 using         SubMatLayoutC = cutlass::layout::OriginalLayout;
@@ -160,9 +160,9 @@ using EpilogueScheduleM2To6 = EpilogueScheduleM0;
 using TileShapeM0           = Shape<_256,_128,_128>;                           // Threadblock-level tile size
 using TileShapeM2To6        = Shape<_256,_128,_128>;
 using ClusterShape        = Shape<_1,_1,_1>;                                // Shape of the threadblocks in a cluster
-const uint StageCountTypeM0   = cute::is_void_v<ElementC> ? 3 : 4;          // Stage count maximized based on the tile size
-const uint StageCountTypeM2M6 = cute::is_void_v<ElementC> ? 3 : 4;
-const uint StageCountTypeM4M5 = cute::is_void_v<ElementC> ? 3 : 4;
+const uint StageCountTypeM0   = cute::is_void_v<ElementC> ? 3 : 3;          // Stage count maximized based on the tile size
+const uint StageCountTypeM2M6 = cute::is_void_v<ElementC> ? 3 : 3;
+const uint StageCountTypeM4M5 = cute::is_void_v<ElementC> ? 3 : 3;
 using PresumTileShapeA    = Shape<_16, _128>;
 using PresumTileShapeB    = Shape<_16, _128>;
 using KernelScheduleM2To6 = cutlass::gemm::KernelTmaWarpSpecializedCooperativeFP8BlockScaledAccum;       // Kernel to launch based on the default setting in the Collective Builder
@@ -208,7 +208,8 @@ using AllPresumsM1To6 = AllPresums<PresumAvailable, PresumAvailable, PresumAvail
 //   static_assert(StageCountTypeM4M5 == 4, "StageCountTypeM4M5 should be 4 for TMA Reduce");
 // #endif
 
-#if 1 //Full Fusion
+#if !defined(PINGPONG) //Full Fusion
+#if 1
 using StrassenGroups = StrassenLevel1Groups<StrassenPresum<1, 0, TileShapeM0, AllPresumsM0>,
                                             StrassenLevel1MiGroup<1, 0, TileShapeM0, ClusterShape, StageCountTypeM0,
                                                                   RWMTypes<>,
@@ -223,7 +224,7 @@ using StrassenGroups = StrassenLevel1Groups<StrassenPresum<1, 0, TileShapeM0, Al
                                                                   AllPresumsM0, 0, 0, 1, 2, 3, 6, 4, 5>
                                             >;
 using ScheduleStrassenGroups1 = ScheduleStrassenGroups<ParallelMiGroups<KernelScheduleM0, EpilogueScheduleM0, false, FusedMiGroup<7, 0>>>;
-#elif 1
+#else
 using StrassenGroups = StrassenLevel1Groups<StrassenPresum<1, 0, TileShapeM0, AllPresumsM0>,
                                             StrassenLevel1MiGroup<1, 0, TileShapeM0, ClusterShape, StageCountTypeM0,
                                                                   RWMTypes<>,
@@ -238,7 +239,8 @@ using StrassenGroups = StrassenLevel1Groups<StrassenPresum<1, 0, TileShapeM0, Al
                                                                   AllPresumsM0, 0, 0, 1, 2, 3, 6, 4, 5>
                                             >;
 using ScheduleStrassenGroups1 = ScheduleStrassenGroups<ParallelMiGroups<KernelScheduleM0, EpilogueScheduleM0, false, FusedMiGroup<7, 0>>>;
-#else 
+#endif
+#else
 using StrassenGroups = StrassenLevel1Groups<StrassenPresum<1, 0, TileShapeM0, AllPresumsM0>,
                                             StrassenLevel1MiGroup<1, 0, TileShapeM0, ClusterShape, StageCountTypeM0,
                                                                   RWMTypes<>,

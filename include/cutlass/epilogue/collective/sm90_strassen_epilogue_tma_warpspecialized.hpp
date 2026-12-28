@@ -263,40 +263,42 @@ private:
       alignas(SmemAlignmentD) ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_D;
     } outputs;
 
-    static constexpr size_t OutputsOffset = offsetof(CollectiveStorageWithC, outputs);
+    static constexpr size_t InputsOffset = offsetof(CollectiveStorageWithC, inputs);
   };
 
   union CollectiveStorageWithoutC {
+    alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_Postsum;
     union {
       cute::array<SmemElementC, 0> smem_C;
       ArrayEngine<SmemElementD, 0> smem_C2;
-      alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_Postsum;
     } inputs;
     union {
       alignas(SmemAlignmentD) ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_D;
       alignas(SmemAlignmentD) ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_D2;
     } outputs;
 
-    static constexpr size_t OutputsOffset = offsetof(CollectiveStorageWithoutC, outputs);
+    static constexpr size_t InputsOffset = offsetof(CollectiveStorageWithoutC, inputs);
   };
   
   struct CollectiveStorageWithFusionWithoutC {
+    alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_Postsum;
     union {
-      cute::array<SmemElementC, 0> smem_C;
-      ArrayEngine<SmemElementD, 0> smem_C2;
-      alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_Postsum;
-    } inputs;
-    union {
-      alignas(SmemAlignmentD)   ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_D;
-      alignas(SmemAlignmentD)   ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_D2;
-    } outputs;
+      union {
+        cute::array<SmemElementC, 0> smem_C;
+        ArrayEngine<SmemElementD, 0> smem_C2;
+      } inputs;
+      union {
+        alignas(SmemAlignmentD) ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_D;
+        alignas(SmemAlignmentD) ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_D2;
+      } outputs;
+    };
 
-    static constexpr size_t OutputsOffset = offsetof(CollectiveStorageWithFusionWithoutC, outputs);
+    static constexpr size_t InputsOffset = offsetof(CollectiveStorageWithFusionWithoutC, inputs);
   };
 
   union CollectiveStorageReuseCWithD2WithoutPostsum_ {
+    alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutC>> smem_Postsum;
     union {
-      alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutC>> smem_Postsum;
       alignas(MaxSmemAlignment) ArrayEngine<SmemElementC, cosize_v<SmemLayoutC>> smem_C;
       alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutC>> smem_C2;
     } inputs;
@@ -305,12 +307,12 @@ private:
       alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_D2;
     } outputs;
 
-    static constexpr size_t OutputsOffset = offsetof(CollectiveStorageReuseCWithD2WithoutPostsum_, outputs);
+    static constexpr size_t InputsOffset = offsetof(CollectiveStorageReuseCWithD2WithoutPostsum_, inputs);
   };
 
   union CollectiveStorageReuseCWithoutPostsumAndD2_ {
+    alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutC>> smem_Postsum;
     union {
-      alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutC>> smem_Postsum;
       alignas(MaxSmemAlignment) ArrayEngine<SmemElementC, cosize_v<SmemLayoutC>> smem_C;
       alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutC>> smem_C2;
     } inputs;
@@ -319,7 +321,7 @@ private:
       alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_D2;
     } outputs;
 
-    static constexpr size_t OutputsOffset = offsetof(CollectiveStorageReuseCWithoutPostsumAndD2_, outputs);
+    static constexpr size_t InputsOffset = offsetof(CollectiveStorageReuseCWithoutPostsumAndD2_, inputs);
   };
 
   template<bool HasD2>
@@ -328,8 +330,8 @@ private:
 
   template<bool HasD2>
   struct CollectiveStorageReuseCWithPostsum_ {
+    alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutC>> smem_Postsum;
     union {
-      alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutC>> smem_Postsum;
       alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutC>> smem_C2;
       alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_D2;
     } inputs;
@@ -338,21 +340,21 @@ private:
       alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_D;
     } outputs;
 
-    static constexpr size_t OutputsOffset = offsetof(CollectiveStorageReuseCWithPostsum_, outputs);
+    static constexpr size_t InputsOffset = offsetof(CollectiveStorageReuseCWithPostsum_, inputs);
   };
 
   struct CollectiveStorageReuseCWithPostsumAndC2_ {
+    alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutC>> smem_Postsum;
     union {
-      alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutC>> smem_Postsum;
+      alignas(MaxSmemAlignment) ArrayEngine<SmemElementC, cosize_v<SmemLayoutC>> smem_C2;
       alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_D2;
     } inputs;
-    alignas(MaxSmemAlignment) ArrayEngine<SmemElementC, cosize_v<SmemLayoutC>> smem_C2;
     union {
       alignas(MaxSmemAlignment) ArrayEngine<SmemElementC, cosize_v<SmemLayoutC>> smem_C;
       alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_D;
     } outputs;
 
-    static constexpr size_t OutputsOffset = offsetof(CollectiveStorageReuseCWithPostsumAndC2_, outputs);
+    static constexpr size_t InputsOffset = offsetof(CollectiveStorageReuseCWithPostsumAndC2_, inputs);
   };
 
   union CollectiveStorageReuseCFusedM2M3Linear {
@@ -364,7 +366,7 @@ private:
       alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_D;
     } outputs;
 
-    static constexpr size_t OutputsOffset = offsetof(CollectiveStorageReuseCFusedM2M3Linear, outputs);
+    static constexpr size_t InputsOffset = offsetof(CollectiveStorageReuseCFusedM2M3Linear, inputs);
   };
 
   union CollectiveStorageReuseCFusedM4M5Linear {
@@ -375,7 +377,7 @@ private:
       alignas(MaxSmemAlignment) ArrayEngine<SmemElementD, cosize_v<SmemLayoutD>> smem_D;
     } outputs;
 
-    static constexpr size_t OutputsOffset = offsetof(CollectiveStorageReuseCFusedM4M5Linear, outputs);
+    static constexpr size_t InputsOffset = offsetof(CollectiveStorageReuseCFusedM4M5Linear, inputs);
   };
 
   static constexpr int MaxNumGLLoads = StrassenMiGroup::template MaxNumGlobalLoadsPerMi<ElementC>();
@@ -428,8 +430,7 @@ private:
   struct SharedStorage {
     struct TensorStorage {
       using FusionStorage = typename FusionCallbacks::SharedStorage;
-      using CollectiveStorage = cute::conditional_t<not is_source_supported,
-                                                    cute::conditional_t<!HasFusion, CollectiveStorageWithoutC, CollectiveStorageWithFusionWithoutC>,
+      using CollectiveStorage = cute::conditional_t<not is_source_supported, CollectiveStorageWithoutC,
                                                     cute::conditional_t<ReuseSmemC, CollectiveStorageReuseC, CollectiveStorageWithC>>;
       CollectiveStorage collective;
       FusionStorage thread;
@@ -443,11 +444,7 @@ private:
       }
 
       CUTLASS_DEVICE auto c2_data() {
-        if constexpr (requires { collective.inputs.smem_C2; }) {
-          return collective.inputs.smem_C2.begin();
-        } else {
-          return collective.smem_C2.begin();
-        }
+        return collective.inputs.smem_C2.begin();
       }
 
       CUTLASS_DEVICE auto d2_data() {
@@ -1035,7 +1032,7 @@ private:
     Tensor gPostsum2 = local_tile(mPostsum2, take<0,2>(CtaTileMNK{}), coord_shape);
 
     // Apply epilogue subtile, get matching smem tensor
-    auto ptr_sPostsum = shared_tensors.collective.inputs.smem_Postsum.begin();
+    auto ptr_sPostsum = shared_tensors.collective.smem_Postsum.begin();
     auto ptr_sC = shared_tensors.c_data();
     Tensor gPostsum_epi = flat_divide(gPostsum, EpilogueTile{});                 // (EPI_TILE_M,EPI_TILE_N,EPI_M,EPI_N)
     Tensor gC_epi = flat_divide(gC, EpilogueTile{});                             // (EPI_TILE_M,EPI_TILE_N,EPI_M,EPI_N)
@@ -1656,7 +1653,7 @@ struct SM90_BULK_TMA_ADD_S2G
 
     // Construct the corresponding pipelined smem tensors
     auto ptr_sC = shared_tensors.c_data();
-    auto ptr_sPostsum = shared_tensors.collective.inputs.smem_Postsum.begin();
+    auto ptr_sPostsum = shared_tensors.collective.smem_Postsum.begin();
     auto ptr_sPostsum2 = ptr_sPostsum + cosize_v<SmemLayoutC>;
     auto ptr_sD = shared_tensors.collective.outputs.smem_D.begin();
     auto ptr_sD2 = shared_tensors.d2_data();

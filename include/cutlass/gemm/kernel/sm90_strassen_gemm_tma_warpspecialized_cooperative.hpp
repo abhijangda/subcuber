@@ -164,9 +164,9 @@ public:
   static const bool HasFullFusion = CollectiveEpilogue::HasFusion;
   static constexpr size_t SharedFusionSize = HasFullFusion ? CollectiveEpilogue::SharedFusionSize : 0;
   static constexpr size_t FusionBytes = SharedFusionSize * sizeof(ElementD);
-  static constexpr size_t OutputsOffset = offsetof(EpilogueTensorStorage, collective) +
-                                          EpilogueTensorStorage::CollectiveStorage::OutputsOffset;
-  static constexpr size_t EpiloguePadding = FusionBytes > OutputsOffset ? FusionBytes - OutputsOffset : 0;
+  static constexpr size_t InputsOffset = offsetof(EpilogueTensorStorage, collective) +
+                                         EpilogueTensorStorage::CollectiveStorage::InputsOffset;
+  static constexpr size_t EpiloguePadding = FusionBytes > InputsOffset ? FusionBytes - InputsOffset : 0;
 
   struct PaddedEpilogue {
     char padding[EpiloguePadding ? EpiloguePadding : 1];
@@ -176,16 +176,15 @@ public:
     EpilogueTensorStorage epilogue;
   };
   using EpilogueView = cute::conditional_t<EpiloguePadding == 0, UnpaddedEpilogue, PaddedEpilogue>;
-  static_assert(offsetof(EpilogueView, epilogue) + OutputsOffset >= FusionBytes);
+  static_assert(offsetof(EpilogueView, epilogue) + InputsOffset >= FusionBytes);
 
   static constexpr size_t MainloopStageBytes = sizeof(typename CollectiveMainloop::StageStorage);
   static constexpr size_t EpilogueStorageBytes = sizeof(EpilogueView);
   static constexpr size_t MainloopStorageBytes = sizeof(MainloopTensorStorage);
   static constexpr size_t PresumStorageBytes = sizeof(typename CollectiveMainloop::PresumTensorStorage);
   static constexpr size_t MaxSm90SharedMemory = 228*1024;
-  static constexpr bool ReuseMainloopEpilogueStorage = !HasFullFusion &&
-                                                       PresumStorageBytes + MainloopStorageBytes + EpilogueStorageBytes >= MaxSm90SharedMemory &&
-                                                       EpilogueStorageBytes <= MainloopStageBytes;
+  static constexpr bool ReuseMainloopEpilogueStorage = PresumStorageBytes + MainloopStorageBytes + EpilogueStorageBytes >= MaxSm90SharedMemory &&
+                                                       sizeof(EpilogueTensorStorage) <= MainloopStageBytes;
 
   struct TensorStorage1 : cute::aligned_struct<128, _1> {
     MainloopTensorStorage mainloop;
@@ -209,10 +208,11 @@ public:
   struct TensorStorage2 : cute::aligned_struct<128, _1> {
     alignas(cute::max(alignof(MainloopTensorStorage), alignof(EpilogueTensorStorage))) MainloopTensorStorage mainloop;
     typename CollectiveMainloop::PresumTensorStorage presum_tensors;
+    alignas(16) cute::ArrayEngine<ElementD, SharedFusionSize> smem_Fusion;
 
     CUTLASS_DEVICE
     ElementD* fusion_data() {
-      return nullptr;
+      return smem_Fusion.begin();
     }
 
     CUTLASS_DEVICE
