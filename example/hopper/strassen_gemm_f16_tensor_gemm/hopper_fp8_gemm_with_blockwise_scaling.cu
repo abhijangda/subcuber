@@ -215,8 +215,8 @@ using StrassenGroups = StrassenLevel1Groups<StrassenPresum<1, 0, TileShapeM0, Al
                                                                   RWMTypes<>,
                                                                   RWCTypes<CUW<1, LayoutNone,  LayoutInterim, Expr<Plus<0>>>,//C1 = M0
                                                                            CUW<0, LayoutFinal, LayoutNone, Expr<Plus<1>>>,//C0 = M1
-                                                                           CUW<1, LayoutFinal, LayoutInterim, Expr<Plus<2>>, Expr<Plus<1, MemShared, LayoutInterim>>>,
-                                                                           CUW<3, LayoutNone, LayoutInterim, Expr<Plus<3>>/*, Expr<Plus<1, MemShared, LayoutInterim1D>>*/ >, //C2 = C1Sh+M3
+                                                                           CUW<1, LayoutFinal, LayoutNone, Expr<Plus<2>>, Expr<Plus<1, MemShared, LayoutInterim>>>,
+                                                                           CUW<3, LayoutNone,  LayoutInterim, Expr<Plus<3>>/*, Expr<Plus<1, MemShared, LayoutInterim1D>>*/ >, //C2 = C1Sh+M3
                                                                            CUW<2, LayoutFinal, LayoutNone, Expr<Neg<6>>>,
                                                                            CUW<3, LayoutFinal, LayoutNone, Expr<Plus<4>>, Expr<Plus<3, MemShared, LayoutInterim>>>,//C3 = C2+M4
                                                                            CUW<1, LayoutFinal, LayoutNone, Expr<Plus<5>>, Expr<Plus<1, MemGlobal, LayoutFinal>>>
