@@ -146,8 +146,10 @@ using EpilogueScheduleM2To6 = EpilogueScheduleM0;
 using TileShapeM0           = Shape<_128,_256,_64>;                           // Threadblock-level tile size
 using TileShapeM2To6        = Shape<_128,_256,_64>;
 using ClusterShape        = Shape<_1,_2,_1>;                                // Shape of the threadblocks in a cluster
+#define FULL_FUSION
+
 #ifdef FULL_FUSION
-const uint StageCountTypeM0   = FULL_FUSION ? 3 : 4;
+const uint StageCountTypeM0   = 3;
 #else
 const uint StageCountTypeM0   = cute::is_void_v<ElementC> ? 4 : 4;
 #endif
@@ -188,7 +190,7 @@ using AllPresumsM0    = AllPresums<PresumGlobalKernel, PresumGlobalKernel, Presu
                                    PresumGlobalKernel, PresumGlobalKernel, PresumGlobalKernel, PresumGlobalKernel>;
 #else
 using AllPresumsM0    = AllPresums<PresumCompute, PresumCompute, PresumCompute, PresumCompute,
-                                   PresumCompute, PresumCompute, PresumCompute, PresumCompute>;
+                                  PresumCompute, PresumCompute, PresumCompute, PresumCompute>;
 #endif
 //TODO: Can also divide presum among M0 and M1 if K * K/N is not big enough
 //TODO: If PresumShape and K/TK cannot cover all of A and B then report error
@@ -200,7 +202,7 @@ using AllPresumsM1To6 = AllPresums<PresumAvailable, PresumAvailable, PresumAvail
   // static_assert(StageCountTypeM4M5 == 4, "StageCountTypeM4M5 should be 4 for TMA Reduce");
 // #endif
 
-#if FULL_FUSION
+#ifdef FULL_FUSION
 using StrassenGroups = StrassenLevel1Groups<
   StrassenPresum<1, 0, TileShapeM0, AllPresumsM0>,
   StrassenLevel1MiGroup<1, 0, TileShapeM0, ClusterShape, StageCountTypeM0,
