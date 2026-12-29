@@ -41,6 +41,7 @@ BLACKWELL_F32_SW_INTERLEAVED_PRESUM_SRC := ../src/cuda/kernels/blackwell/strasse
 BLACKWELL_F32_SW_INTERLEAVED_PRESUM_LEVEL_2_SRC := ../src/cuda/kernels/blackwell/strassen_winograd/blackwell_f32_sw_interleaved_presum_level_2_128x256.cu
 HOPPER_F16_SW_PINGPONG_SRC := ../src/cuda/kernels/hopper/strassen_winograd/hopper_f16_sw_interleaved_presum_pingpong_max_fusion_TTT.cu
 HOPPER_F16_SW_COOPERATIVE_SRC := ../src/cuda/kernels/hopper/strassen_winograd/hopper_f16_sw_interleaved_presum_cooperative_max_fusion_TTT.cu
+HOPPER_F16_SW_KERNEL_PRESUM_FULL_FUSION_HDR := ../src/cuda/kernels/hopper/strassen_winograd/hopper_f16_sw_kernel_presum_cooperative_full_fusion_tma_reduce.cuh
 HOPPER_F16_SW_COOPERATIVE_PINGPONG_SRC := ../src/cuda/kernels/hopper/strassen_winograd/hopper_f16_sw_interleaved_presum_cooperative_pingpong_max_fusion_TTT.cu
 HOPPER_F16_SW_LEVEL_2_COOPERATIVE_TMA_REDUCE_SRC := ../src/cuda/kernels/hopper/strassen_winograd/hopper_f16_sw_interleaved_presum_level_2_cooperative_max_fusion_tma_reduce_TTT.cu
 HOPPER_F16_SW_LEVEL_2_COOPERATIVE_PINGPONG_TMA_REDUCE_SRC := ../src/cuda/kernels/hopper/strassen_winograd/hopper_f16_sw_interleaved_presum_level_2_cooperative_pingpong_max_fusion_tma_reduce_TTT.cu
@@ -200,7 +201,7 @@ test_hopper_f16_moe_strassen_winograd_cooperative_pingpong_2x256: hopper_f16_moe
 test_hopper_f16_moe_strassen_winograd_cooperative_pingpong_tma_reduce_2x256: hopper_f16_moe_strassen_winograd_cooperative_pingpong_tma_reduce_2x256.cu hopper_f16_moe_test.cuh $(HOPPER_F16_MOE_SW_COOPERATIVE_PINGPONG_TMA_REDUCE_SRC) $(GTEST_OBJECT)
 	$(NVCC) $(HOPPER_F16_NVCC_FLAGS) $< $(HOPPER_F16_MOE_SW_COOPERATIVE_PINGPONG_TMA_REDUCE_SRC) $(GTEST_OBJECT) $(INCLUDES) -DCUTLASS_API_v3 -o $@ $(HOPPER_GENCODE) -Xcompiler -pthread
 
-test_hopper_f16_tensorop_strassen_winograd_cooperative: hopper_f16_tensorop_strassen_winograd_cooperative.cu base_test.cuh $(HOPPER_F16_SW_COOPERATIVE_SRC) $(GTEST_OBJECT)
+test_hopper_f16_tensorop_strassen_winograd_cooperative: hopper_f16_tensorop_strassen_winograd_cooperative.cu base_test.cuh $(HOPPER_F16_SW_COOPERATIVE_SRC) $(HOPPER_F16_SW_COOPERATIVE_SRC:_TTT.cu=.cuh) $(HOPPER_F16_SW_KERNEL_PRESUM_FULL_FUSION_HDR) $(GTEST_OBJECT)
 	$(NVCC) $(HOPPER_F16_NVCC_FLAGS) $< $(HOPPER_F16_SW_COOPERATIVE_SRC) $(GTEST_OBJECT) $(INCLUDES) -DCUTLASS_API_v3 -o $@ $(HOPPER_GENCODE) -Xcompiler -pthread
 
 test_hopper_f16_tensorop_strassen_winograd_cooperative_pingpong: hopper_f16_tensorop_strassen_winograd_cooperative_pingpong.cu base_test.cuh $(HOPPER_F16_SW_COOPERATIVE_PINGPONG_SRC) $(GTEST_OBJECT)

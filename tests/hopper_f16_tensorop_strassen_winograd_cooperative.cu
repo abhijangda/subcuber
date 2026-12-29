@@ -1,4 +1,4 @@
-#include "cuda/kernels/hopper/strassen_winograd/hopper_f16_sw_interleaved_presum_cooperative_max_fusion.cuh"
+#include "cuda/kernels/hopper/strassen_winograd/hopper_f16_sw_kernel_presum_cooperative_full_fusion_tma_reduce.cuh"
 
 #include "base_test.cuh"
 
@@ -20,6 +20,14 @@ TEST_P(F16HopperStrassenWinogradCooperativeTest, MatchesReference_TTT) {
 
 TEST_P(F16HopperStrassenWinogradCooperativeTest, MatchesReference_TNT) {
 	strassen_tests::run_gtest_case<HopperF16InterleavedPresumCooperativeMaxFusion_4x256_4x256_OptNo<cutlass::layout::ColumnMajor, cutlass::layout::RowMajor>, ElementA, ElementB, ElementC>(GetParam());
+}
+
+TEST_P(F16HopperStrassenWinogradCooperativeTest, KernelPresumFullFusionMatchesReference_TTT) {
+	strassen_tests::run_gtest_case<HopperF16SwKernelPresumCooperativeFullFusionTmaReduce_2x256_2x256_OptNo_1x2_TTT, ElementA, ElementB, ElementD>(GetParam());
+}
+
+TEST_P(F16HopperStrassenWinogradCooperativeTest, KernelPresumFullFusionMatchesReference_TNT) {
+	strassen_tests::run_gtest_case<HopperF16SwKernelPresumCooperativeFullFusionTmaReduce_2x256_4x128_OptNo_1x2_TNT, ElementA, ElementB, ElementD>(GetParam());
 }
 
 INSTANTIATE_TEST_SUITE_P(

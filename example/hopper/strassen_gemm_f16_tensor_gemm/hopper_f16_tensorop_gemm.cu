@@ -153,6 +153,7 @@ const uint StageCountTypeM0   = 3;
 #else
 const uint StageCountTypeM0   = cute::is_void_v<ElementC> ? 4 : 4;
 #endif
+
 const uint StageCountTypeM2M6 = cute::is_void_v<ElementC> ? 4 : 4;
 const uint StageCountTypeM4M5 = cute::is_void_v<ElementC> ? 4 : 4;
 using PresumTileShapeA    = Shape<_2, _256>;

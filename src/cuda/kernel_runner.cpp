@@ -128,6 +128,8 @@ DECLARE_KERNEL_RUN_FN(run_hopper_f64_cutlass_128x64);
 DECLARE_KERNEL_RUN_FN(run_hopper_f64_cutlass_128x128);
 DECLARE_KERNEL_RUN_FN(run_hopper_f32_cutlass_128x128);
 DECLARE_KERNEL_RUN_FN(run_hopper_f32_cutlass_256x128);
+DECLARE_KERNEL_RUN_FN(run_hopper_f16_sw_kernel_presum_cooperative_full_fusion_tma_reduce_2x256_2x256_opt_no_1x2_seq);
+DECLARE_KERNEL_RUN_FN(run_hopper_f16_sw_kernel_presum_cooperative_full_fusion_tma_reduce_2x256_4x128_opt_no_1x2_seq_TNT);
 DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_1x2_seq);
 DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_4x128_4x128_opt_no_1x2_par);
 DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_4x128_4x128_opt_no_1x2_seq);
@@ -702,6 +704,8 @@ static const KernelEntry kKernels[] = {
     {"hopper_f32_sw_tile", "hopper", "f32", 1, run_hopper_f32_sw_tile},
     {"hopper_f32_sw_kernel_presum", "hopper", "f32", 1, run_hopper_f32_sw_kernel_presum},
     {"hopper_f32_sw_fused_presum", "hopper", "f32", 1, run_hopper_f32_sw_fused_presum},
+    HOPPER_F16_LAYOUT_KERNEL(hopper_f16_sw_kernel_presum_cooperative_full_fusion_tma_reduce_2x256_2x256_opt_no_1x2_seq, 1, false, false)
+    {"hopper_f16_sw_kernel_presum_cooperative_full_fusion_tma_reduce_2x256_4x128_opt_no_1x2_seq_TNT", "hopper", "f16", 1, run_hopper_f16_sw_kernel_presum_cooperative_full_fusion_tma_reduce_2x256_4x128_opt_no_1x2_seq_TNT, false, false, "TNT"},
     HOPPER_F16_LAYOUT_KERNEL(hopper_f16_sw_interleaved_presum_pingpong_max_fusion_2x128_2x128_opt_0000_2x1_seq, 1, false, false)
     HOPPER_F16_LAYOUT_KERNEL(hopper_f16_sw_interleaved_presum_pingpong_max_fusion_2x128_2x128_opt_0000_2x1_par, 1, false, false)
     HOPPER_F16_LAYOUT_KERNEL(hopper_f16_sw_interleaved_presum_pingpong_max_fusion_2x128_2x128_opt_0000_1x2_seq, 1, false, false)
