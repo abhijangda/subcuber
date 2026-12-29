@@ -818,29 +818,26 @@ struct CollectiveStrassenMma<
 
   CUTLASS_DEVICE auto
   get_strassen_layout_inputs(int sub_m_idx) {
-    if ((StrassenMiGroup::hasM0() && !is_fused) || (is_fused && sub_m_idx == 0)) {
+    auto const mi = StrassenMiGroup::getMi(sub_m_idx);
+    if (mi == 0) {
       return make_tuple(int(MmaStrassen::APresums::A0), int(MmaStrassen::BPresums::B0));
     }
-    if ((StrassenMiGroup::hasM1() && !is_fused) || (is_fused && sub_m_idx == 1)) {
+    if (mi == 1) {
       return make_tuple(int(MmaStrassen::APresums::A1), int(MmaStrassen::BPresums::B2));
     }
-
-    bool IsFusedM2M3 = StrassenMiGroup::hasM2() && StrassenMiGroup::hasM3();
-
-    if ((StrassenMiGroup::hasM2() && !IsFusedM2M3) || (IsFusedM2M3 && sub_m_idx == 0)) {
+    if (mi == 2) {
       return make_tuple(int(MmaStrassen::APresums::S2 - MmaStrassen::APresums::APresumStart), int(MmaStrassen::BPresums::S3 - MmaStrassen::BPresums::BPresumStart));
     }
-
-    if ((StrassenMiGroup::hasM3() && !IsFusedM2M3) || (IsFusedM2M3 && sub_m_idx == 1)) {
+    if (mi == 3) {
       return make_tuple(int(StrassenMiGroup::APresums::A02 - MmaStrassen::APresums::APresumStart), int(StrassenMiGroup::BPresums::B31 - MmaStrassen::BPresums::BPresumStart));
     }
-    if ((StrassenMiGroup::hasM4() && !IsFusedM4M5) || (IsFusedM4M5 && sub_m_idx == 0)) {
+    if (mi == 4) {
       return make_tuple(int(StrassenMiGroup::APresums::S1 - MmaStrassen::APresums::APresumStart), int(StrassenMiGroup::BPresums::B10 - MmaStrassen::BPresums::BPresumStart));
     }
-    if ((StrassenMiGroup::hasM5() && !IsFusedM4M5) || (IsFusedM4M5 && sub_m_idx == 1)) {
+    if (mi == 5) {
       return make_tuple(int(StrassenMiGroup::APresums::A1S2 - MmaStrassen::APresums::APresumStart), int(StrassenMiGroup::BPresums::B3));
     }
-    if ((StrassenMiGroup::hasM6() && !IsFusedM2M3M6) || (IsFusedM2M3M6 && sub_m_idx == 2)) {
+    if (mi == 6) {
       return make_tuple(int(StrassenMiGroup::APresums::A3), int(StrassenMiGroup::BPresums::S3B2 - MmaStrassen::BPresums::BPresumStart));
     }
 
@@ -853,35 +850,32 @@ struct CollectiveStrassenMma<
     auto load_inputs_a = take<0, 8  >(load_inputs);
     auto load_inputs_b = take<8, 8+8>(load_inputs);
 
-    if ((StrassenMiGroup::hasM0() && !is_fused) || (is_fused && sub_m_idx == 0)) {
+    auto const mi = StrassenMiGroup::getMi(sub_m_idx);
+    if (mi == 0) {
       return make_tuple(get<MmaStrassen::APresums::A0>(load_inputs_a),
                         get<MmaStrassen::BPresums::B0>(load_inputs_b));
     }
-    if ((StrassenMiGroup::hasM1() && !is_fused) || (is_fused && sub_m_idx == 1)) {
+    if (mi == 1) {
       return make_tuple(get<MmaStrassen::APresums::A1>(load_inputs_a),
                         get<MmaStrassen::BPresums::B2>(load_inputs_b));
     }
-
-    bool IsFusedM2M3 = StrassenMiGroup::hasM2() && StrassenMiGroup::hasM3();
-
-    if ((StrassenMiGroup::hasM2() && !IsFusedM2M3) || (IsFusedM2M3 && sub_m_idx == 0)) {
+    if (mi == 2) {
        return make_tuple(get<MmaStrassen::APresums::S2>(load_inputs_a),
                          get<MmaStrassen::BPresums::S3>(load_inputs_b));
     }
-
-    if ((StrassenMiGroup::hasM3() && !IsFusedM2M3) || (IsFusedM2M3 && sub_m_idx == 1)) {
+    if (mi == 3) {
       return make_tuple(get<StrassenMiGroup::APresums::A02>(load_inputs_a),
                         get<StrassenMiGroup::BPresums::B31>(load_inputs_b));
     }
-    if ((StrassenMiGroup::hasM4() && !IsFusedM4M5) || (IsFusedM4M5 && sub_m_idx == 0)) {
+    if (mi == 4) {
       return make_tuple(get<StrassenMiGroup::APresums::S1>(load_inputs_a),
                         get<StrassenMiGroup::BPresums::B10>(load_inputs_b));
     }
-    if ((StrassenMiGroup::hasM5() && !IsFusedM4M5) || (IsFusedM4M5 && sub_m_idx == 1)) {
+    if (mi == 5) {
       return make_tuple(get<StrassenMiGroup::APresums::A1S2>(load_inputs_a),
                         get<StrassenMiGroup::BPresums::B3>(load_inputs_b));
     }
-    if ((StrassenMiGroup::hasM6() && !IsFusedM2M3M6) || (IsFusedM2M3M6 && sub_m_idx == 2)) {
+    if (mi == 6) {
       return make_tuple(get<StrassenMiGroup::APresums::A3>(load_inputs_a),
                         get<StrassenMiGroup::BPresums::S3B2>(load_inputs_b));
     }
@@ -1076,12 +1070,9 @@ struct CollectiveStrassenMma<
       constexpr uint32_t cluster_shape_x = get<0>(typename DispatchPolicy::ClusterShape());
       uint2 cluster_local_block_id = {block_rank_in_cluster % cluster_shape_x, block_rank_in_cluster / cluster_shape_x};
 
-      bool const use_presum_a = IsFusedM4M5 ||
-                                (is_fused_m2_m3 ? sub_m_idx != 2 :
-                                  StrassenMiGroup::APresumLoads().get_first_access_idx() >= MmaStrassen::APresums::APresumStart);
-      bool const use_presum_b = IsFusedM4M5 ? sub_m_idx == 0 :
-                                (is_fused_m2_m3 ||
-                                  StrassenMiGroup::BPresumLoads().get_first_access_idx() >= MmaStrassen::BPresums::BPresumStart);
+      auto const mi = StrassenMiGroup::getMi(sub_m_idx);
+      bool const use_presum_a = mi >= 2 && mi <= 5;
+      bool const use_presum_b = mi == 2 || mi == 3 || mi == 4 || mi == 6;
 
       auto base_tensors = get_base_tensors(problem_shape_mnkl, mainloop_params);
       auto strassen_layout_inputs = make_tuple(use_presum_a ? get<1>(base_tensors) : get<0>(base_tensors),
@@ -1097,18 +1088,8 @@ struct CollectiveStrassenMma<
       Tensor gA_mkl = get<0>(selected_load_inputs);
       Tensor gB_nkl = get<1>(selected_load_inputs);
 
-      auto& tma_load_a = (IsFusedM4M5) ? mainloop_params.tma_load_presum_a :
-                          (is_fused_m2_m3 ?
-                            (sub_m_idx == 2 ? mainloop_params.tma_load_a : mainloop_params.tma_load_presum_a) :
-                            ((StrassenMiGroup::APresumLoads().get_first_access_idx() < MmaStrassen::APresums::APresumStart) ?
-                              mainloop_params.tma_load_a :
-                              mainloop_params.tma_load_presum_a));
-      auto& tma_load_b = (IsFusedM4M5) ? (sub_m_idx == 0 ? mainloop_params.tma_load_presum_b : mainloop_params.tma_load_b) :
-                          (is_fused_m2_m3 ?
-                            mainloop_params.tma_load_presum_b :
-                            ((StrassenMiGroup::BPresumLoads().get_first_access_idx() < MmaStrassen::BPresums::BPresumStart) ?
-                              mainloop_params.tma_load_b : 
-                              mainloop_params.tma_load_presum_b));
+      auto& tma_load_a = use_presum_a ? mainloop_params.tma_load_presum_a : mainloop_params.tma_load_a;
+      auto& tma_load_b = use_presum_b ? mainloop_params.tma_load_presum_b : mainloop_params.tma_load_b;
 
       auto block_tma_a = tma_load_a.get_slice(cluster_local_block_id.y);
       auto block_tma_b = tma_load_b.get_slice(cluster_local_block_id.x);

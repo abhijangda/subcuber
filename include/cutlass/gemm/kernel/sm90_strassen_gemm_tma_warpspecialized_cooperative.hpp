@@ -891,7 +891,8 @@ public:
               auto load_l_coord = idx2crd(load_work_tile_info.L_idx, shape<4>(gB_nkl));
               auto load_blk_coord = make_coord(load_m_coord, load_n_coord, _, load_l_coord);
               auto load_k_tile_iter = cute::make_coord_iterator(shape<3>(gA_mkl));
-              load_k_tile_iter.coord += (is_fused && !CollectiveMainloop::IsStrassenLayout && load_sub_m_idx == 1) ? k_tile_count : 0;
+              bool const advance_to_m1 = is_fused && !CollectiveMainloop::IsStrassenLayout && load_sub_m_idx == 1;
+              load_k_tile_iter.coord += advance_to_m1 ? k_tile_count : 0;
 
               auto get_load_inputs = [&] (int load_sub_m_idx) {
                 if (load_sub_m_idx == 1) return load_inputs2;
@@ -917,8 +918,8 @@ public:
                 params.mainloop, problem_shape_MNKL,
                 mainloop_pipeline,
                 mainloop_pipe_producer_state,
-                ((is_fused && !CollectiveMainloop::IsStrassenLayout) || (load_sub_m_idx == 0)) ? load_inputs : (get_load_inputs(load_sub_m_idx)),
-                ((is_fused && !CollectiveMainloop::IsStrassenLayout) || load_sub_m_idx == 0) ? strassen_layout_inputs : (get_strassen_layout_inputs(load_sub_m_idx)),
+                advance_to_m1 ? load_inputs : get_load_inputs(load_sub_m_idx),
+                get_strassen_layout_inputs(load_sub_m_idx),
                 load_blk_coord, load_sub_m_idx,
                 load_k_tile_iter, k_tile_count,
                 lane_idx,

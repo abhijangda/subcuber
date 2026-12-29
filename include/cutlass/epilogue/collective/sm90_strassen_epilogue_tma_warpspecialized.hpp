@@ -146,7 +146,7 @@ public:
   constexpr static bool UseLinearStoreLoads = true;
   constexpr static int StagesC = StagesC_;
   
-  static const bool HasFusion = StrassenMiGroup::hasAllM();
+  static const bool HasFusion = StrassenMiGroup::CFusedSharedBuffs() > 0;
   static const uint RegisterFusionSize = 4*1024/sizeof(ElementD);
   static const uint SharedFusionSize = cute::size<0>(CtaTileMNK{}) * cute::size<1>(CtaTileMNK{}) - RegisterFusionSize;
 
@@ -1590,7 +1590,8 @@ struct SM90_BULK_TMA_ADD_S2G
     using ElementCompute = cute::conditional_t<cute::is_void_v<ElementCompute_>,ElementAccumulator,ElementCompute_>;
     constexpr bool IsFusedM2M3M6 = StrassenMiGroup::hasM2() && StrassenMiGroup::hasM3() && StrassenMiGroup::hasM6();
     cute::Tensor<AccEngine,AccLayout> accumulators_copy = accumulators_ref;
-    cute::Tensor<AccEngine,AccLayout>& accumulators = IsFusedM4M5 || (StrassenMiGroup::hasAllM() && StrassenMiGroup::getMi(sub_m_idx) == 4) ? accumulators_copy : accumulators_ref;
+    bool const preserve_m4 = IsFusedM4M5 && StrassenMiGroup::getMi(sub_m_idx) == 4;
+    auto& accumulators = preserve_m4 ? accumulators_copy : accumulators_ref;
     static_assert(is_rmem<AccEngine>::value, "Accumulator must be RF resident.");
     static_assert(rank(AccLayout{}) == 3, "Accumulator must be MMA-partitioned: (MMA,MMA_M,MMA_N)");
     static_assert(rank(ProblemShapeMNKL{}) == 4, "ProblemShapeMNKL must be rank 4");
