@@ -1,0 +1,5 @@
+#include "cuda/kernels/hopper/strassen_winograd/hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_full_fusion_tma_reduce.cuh"
+#include "cuda/kernel_runner_support.cuh"
+
+using Fp8Global256FullFusionTnt = HopperFp8GlobalPresumCooperative256FullFusionTmaReduce<cutlass::layout::RowMajor>;
+STRASSEN_RUNNER_EXPORT_FP8_BLOCKWISE_CUTLASS3(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_full_fusion_tma_reduce_16x128_16x128_opt_no_1x1_seq_TNT, Fp8Global256FullFusionTnt, ScaleConfig)

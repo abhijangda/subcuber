@@ -1,3 +1,4 @@
+#include "cuda/kernels/hopper/strassen_winograd/hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_full_fusion_tma_reduce.cuh"
 #include "cuda/kernels/hopper/strassen_winograd/hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce.cuh"
 
 #include "base_test.cuh"
@@ -23,6 +24,16 @@ TEST_P(Fp8HopperBlockwiseScalingSwKernelPresumTest, GlobalPresum256TmaReduceMatc
 
 TEST_P(Fp8HopperBlockwiseScalingSwKernelPresumTest, GlobalPresum256TmaReduceTnnMatchesReference) {
   using Gemm = HopperFp8GlobalPresumCooperative256<true, ScheduleStrassenGroups1, cutlass::layout::ColumnMajor>;
+  strassen_tests::run_gtest_case<Gemm, ElementA, ElementB, ElementC>(GetParam());
+}
+
+TEST_P(Fp8HopperBlockwiseScalingSwKernelPresumTest, GlobalPresum256FullFusionTmaReduceTntMatchesReference) {
+  using Gemm = HopperFp8GlobalPresumCooperative256FullFusionTmaReduce<cutlass::layout::RowMajor>;
+  strassen_tests::run_gtest_case<Gemm, ElementA, ElementB, ElementC>(GetParam());
+}
+
+TEST_P(Fp8HopperBlockwiseScalingSwKernelPresumTest, GlobalPresum256FullFusionTmaReduceTnnMatchesReference) {
+  using Gemm = HopperFp8GlobalPresumCooperative256FullFusionTmaReduce<cutlass::layout::ColumnMajor>;
   strassen_tests::run_gtest_case<Gemm, ElementA, ElementB, ElementC>(GetParam());
 }
 

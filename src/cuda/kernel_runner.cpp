@@ -519,6 +519,8 @@ DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperat
 DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_1x2_par_TNT);
 DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_1x2_seq_TNN);
 DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_1x2_par_TNN);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_full_fusion_tma_reduce_16x128_16x128_opt_no_1x1_seq_TNT);
+DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_full_fusion_tma_reduce_16x128_16x128_opt_no_1x1_seq_TNN);
 DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_1x2_seq_TNT);
 DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_1x2_par_TNT);
 DECLARE_KERNEL_RUN_FN(run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_1x2_seq_TNN);
@@ -704,8 +706,8 @@ static const KernelEntry kKernels[] = {
     {"hopper_f32_sw_tile", "hopper", "f32", 1, run_hopper_f32_sw_tile},
     {"hopper_f32_sw_kernel_presum", "hopper", "f32", 1, run_hopper_f32_sw_kernel_presum},
     {"hopper_f32_sw_fused_presum", "hopper", "f32", 1, run_hopper_f32_sw_fused_presum},
-    HOPPER_F16_LAYOUT_KERNEL(hopper_f16_sw_kernel_presum_cooperative_full_fusion_tma_reduce_2x256_2x256_opt_no_1x2_seq, 1, false, false)
-    {"hopper_f16_sw_kernel_presum_cooperative_full_fusion_tma_reduce_2x256_4x128_opt_no_1x2_seq_TNT", "hopper", "f16", 1, run_hopper_f16_sw_kernel_presum_cooperative_full_fusion_tma_reduce_2x256_4x128_opt_no_1x2_seq_TNT, false, false, "TNT"},
+    HOPPER_F16_LAYOUT_KERNEL(hopper_f16_sw_kernel_presum_cooperative_full_fusion_tma_reduce_2x256_2x256_opt_no_1x2_seq, 1, false, true)
+    {"hopper_f16_sw_kernel_presum_cooperative_full_fusion_tma_reduce_2x256_4x128_opt_no_1x2_seq_TNT", "hopper", "f16", 1, run_hopper_f16_sw_kernel_presum_cooperative_full_fusion_tma_reduce_2x256_4x128_opt_no_1x2_seq_TNT, false, true, "TNT"},
     HOPPER_F16_LAYOUT_KERNEL(hopper_f16_sw_interleaved_presum_pingpong_max_fusion_2x128_2x128_opt_0000_2x1_seq, 1, false, false)
     HOPPER_F16_LAYOUT_KERNEL(hopper_f16_sw_interleaved_presum_pingpong_max_fusion_2x128_2x128_opt_0000_2x1_par, 1, false, false)
     HOPPER_F16_LAYOUT_KERNEL(hopper_f16_sw_interleaved_presum_pingpong_max_fusion_2x128_2x128_opt_0000_1x2_seq, 1, false, false)
@@ -1091,6 +1093,8 @@ static const KernelEntry kKernels[] = {
     {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_1x2_par_TNT", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_1x2_par_TNT, false, false, "TNT"},
     {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_1x2_seq_TNN", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_1x2_seq_TNN, false, false, "TNN"},
     {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_1x2_par_TNN", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_16x128_16x128_opt_no_1x2_par_TNN, false, false, "TNN"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_full_fusion_tma_reduce_16x128_16x128_opt_no_1x1_seq_TNT", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_full_fusion_tma_reduce_16x128_16x128_opt_no_1x1_seq_TNT, false, true, "TNT"},
+    {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_full_fusion_tma_reduce_16x128_16x128_opt_no_1x1_seq_TNN", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_full_fusion_tma_reduce_16x128_16x128_opt_no_1x1_seq_TNN, false, true, "TNN"},
     {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_1x2_seq_TNT", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_1x2_seq_TNT, false, false, "TNT"},
     {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_1x2_par_TNT", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_1x2_par_TNT, false, false, "TNT"},
     {"hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_1x2_seq_TNN", "hopper", "fp8", 1, run_hopper_fp8_blockwise_scaling_sw_kernel_presum_cooperative_max_fusion_tma_reduce_16x128_16x128_opt_no_1x2_seq_TNN, false, false, "TNN"},
@@ -1197,7 +1201,7 @@ static void usage(char const *program) {
   std::cerr << "  Layouts: T=RowMajor, N=ColumnMajor; A is always RowMajor. FP16 default: TTT; non-MoE Hopper FP16 also supports TNT/TNN. Hopper FP8 blockwise supports TNT/TNN (default: TNN).\n";
   std::cerr << "  cuBLAS, cuBLASLt, and non-MoE Hopper f16 CUTLASS baselines use --op and are included regardless of Strassen level or kernel regex.\n";
   std::cerr << "  --sleep_seconds=N: delay between benchmarks in seconds (default: 5 for f32, 10 for f16/f64; 0 disables).\n";
-  std::cerr << "  --b_presum=kernel: select non-grouped Hopper f16 mixed presums (TTT: A=Compute/B=GlobalKernel; TNT: A=GlobalKernel/B=Compute) with Strassen-layout A/B inputs; incompatible with --experts/--groups (default: interleaved).\n";
+  std::cerr << "  --b_presum=kernel: select sw_kernel_presum kernels for the requested architecture and dtype, plus Hopper f16 mixed presums; incompatible with --experts/--groups (default: interleaved).\n";
 }
 
 static int hopper_f16_kernel_order(KernelEntry const &kernel) {
@@ -1562,7 +1566,7 @@ int main(int argc, char **argv) {
       (dtype != "f32" && dtype != "f16" && dtype != "bf16" && dtype != "fp8" && dtype != "f64") ||
       (arch != "volta" && arch != "ampere" && arch != "hopper" && arch != "blackwell") ||
       (b_presum != "interleaved" && b_presum != "kernel") ||
-      (b_presum == "kernel" && (arch != "hopper" || dtype != "f16" || has_expert_count)) ||
+      (b_presum == "kernel" && has_expert_count) ||
       (!all_strassen_levels && strassen_level != 0 && strassen_level != 1 && strassen_level != 2)) {
     usage(argv[0]);
     return 1;
@@ -1575,12 +1579,14 @@ int main(int argc, char **argv) {
       (std::string_view(kernel.name).starts_with("hopper_f16_cutlass_") ||
        std::string_view(kernel.name).starts_with("hopper_fp8_blockwise_scaling_cutlass_"));
     bool baseline = vendor_baseline || cutlass_baseline;
+    bool kernel_presum = kernel.b_presum_kernel ||
+      std::string_view(kernel.name).find("_sw_kernel_presum") != std::string_view::npos;
     if (kernel.dtype == dtype && kernel.arch == arch &&
       (!hopper_layout || kernel.layout_ops == op) &&
       (all_strassen_levels || kernel.strassen_level == strassen_level) &&
         (!kernel.b_presum_kernel || b_presum == "kernel") &&
         (b_presum != "kernel" || (!kernel.grouped_moe &&
-          (kernel.strassen_level == 0 || kernel.strassen_level == 2 || kernel.b_presum_kernel))) &&
+          (kernel.strassen_level == 0 || kernel.strassen_level == 2 || kernel_presum))) &&
         (!kernel.grouped_moe || has_expert_count) &&
         (!has_expert_count || expert_count == 1 || kernel.grouped_moe) &&
         (baseline || !has_kernel_regex || std::regex_search(kernel.name, kernel_regex))) {
